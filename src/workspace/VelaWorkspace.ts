@@ -28,6 +28,8 @@ import { eventTimeText, sliceGraphemes, textOf } from '../core/i18n/text';
 import { Topbar, priceStyleLabel, priceStyleIcon } from '../widget/topbar';
 import { Bottombar, RANGE_PRESETS } from '../widget/bottombar';
 import { SecondClock } from '../core/util/wall-clock';
+import { PineEditor } from '../widget/pine-editor';
+import { PineScriptEngine } from '../core/engine/pine-engine';
 import { ObjectTree, OBJECT_TREE_TITLE } from '../widget/object-tree';
 import { DataWindow, DATA_WINDOW_TITLE } from '../widget/data-window';
 import type { ScriptRun } from '../core/script-run';
@@ -421,6 +423,8 @@ export class VelaWorkspace {
     // ── shared chrome ──
     private readonly topbar: Topbar;
     private readonly bottombar: Bottombar | null;
+    private pineEditor: PineEditor | null = null;
+    private pineEditorStrip: DockedStrip | null = null;
     private readonly objectTree: ObjectTree;
     private readonly dataWindow: DataWindow;
     /** The side-panel column, shared by the whole grid. */
@@ -924,6 +928,7 @@ export class VelaWorkspace {
                       // are a per-chart market dimension, not a shell preference.
                       onSession: (session) => this.active.setSession(session),
                       onSettingsClick: () => this.active.chart.renderer.openSettings(),
+                      ...(opts.pineEditor !== false ? { onPineEditorClick: () => this.togglePineEditor() } : {}),
                   })
                 : null;
         // Strips docked under the bottom bar (`dockStrip(el, { position: 'below-bottombar' })`).
@@ -1789,6 +1794,8 @@ export class VelaWorkspace {
         this.drawToolbar?.destroy();
         this.topbar.destroy();
         this.bottombar?.destroy();
+        this.pineEditor?.destroy();
+        this.pineEditorStrip?.();
         this.mobileBar?.destroy();
         this.drawingPill?.destroy();
         this.tfDrawer?.destroy();
@@ -2116,8 +2123,8 @@ export class VelaWorkspace {
             this.pool.delete(id); // the slot is live again — its pooled state is consumed
             const cell = new ChartCell(id, this.gridEl, seed, {
                 feed: this.feed,
-                engines: this.opts.engines ?? {},
-                chartDefaults: cellChartDefaults(this.opts),
+                engines: { pine: () => new PineScriptEngine(), ...(this.opts.engines ?? {}) },
+                chartDefaults: cellChartDefaults({ ...this.opts, defaultLanguage: this.opts.defaultLanguage ?? 'pine' }),
                 localization: () => this.localeState.options,
                 theme,
                 live: this.opts.live ?? false,
@@ -3361,6 +3368,11 @@ export class VelaWorkspace {
     /** Bare-typing router: letters and `0` → symbol search (seeded), digits 1–9 → timeframe entry. */
     private routeTyping(ev: KeyboardEvent): void {
         if (this.destroyed) return;
+        if (ev.altKey && (ev.key === 'e' || ev.key === 'E')) {
+            ev.preventDefault();
+            this.togglePineEditor();
+            return;
+        }
         if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
         // An input method composing a character (kana, hangul, pinyin) owns its keystrokes.
         if (ev.isComposing || ev.key === 'Process') return;
@@ -3402,5 +3414,47 @@ export class VelaWorkspace {
             symbols.add(this.feed.resolveSymbol(raw)?.ticker ?? raw);
         }
         sharedBarStore.retain(symbols, this);
+    }
+
+    private getPineEditor(): PineEditor {
+        if (!this.pineEditor) {
+            this.pineEditor = new PineEditor({
+                host: this.root,
+                i18n: this.localeState,
+                mount: false,
+                addIndicator: (entry) => this.active.addExternalIndicator(entry),
+                onMaximize: (max) => this.pineEditorStrip?.cover(max),
+                onClose: () => this.closePineEditor(),
+            });
+        }
+        return this.pineEditor;
+    }
+
+    /** Toggle the Pine Editor drawer. */
+    togglePineEditor(): void {
+        if (this.pineEditor?.isOpen) this.closePineEditor();
+        else this.openPineEditor();
+    }
+
+    /** Open the Pine Editor drawer. */
+    openPineEditor(): void {
+        if (this.opts.pineEditor === false) return;
+        const editor = this.getPineEditor();
+        if (!this.pineEditorStrip) {
+            this.pineEditorStrip = this.dockStrip(editor.el, { position: 'above-bottombar' });
+        }
+        editor.open();
+        this.bottombar?.setPineEditorActive(true);
+    }
+
+    /** Close the Pine Editor drawer. */
+    closePineEditor(): void {
+        if (!this.pineEditor) return;
+        this.pineEditor.close();
+        if (this.pineEditorStrip) {
+            this.pineEditorStrip();
+            this.pineEditorStrip = null;
+        }
+        this.bottombar?.setPineEditorActive(false);
     }
 }

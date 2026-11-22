@@ -111,6 +111,19 @@ export class WorkspaceReplay {
         return solo ? solo.replay.step() : this.stepGroup();
     }
 
+    /** Rewind one bar on every cell. Returns false when replay is off or already at the earliest bar. */
+    stepBack(): boolean {
+        const solo = this.solo();
+        if (solo) return solo.replay.stepBack();
+        let ok = false;
+        for (const c of this.host.cells()) {
+            if (c.chart.replay.stepBack()) ok = true;
+        }
+        const s = this.activeChart()?.replay.state;
+        if (s?.cursorTime != null) this.bus.emit('replay:step', { cursorTime: s.cursorTime, remaining: s.remaining });
+        return ok;
+    }
+
     /** Reveal the next update — in a single-chart layout, the chart's `stepUpdate()` (tick replay); otherwise {@link step}. */
     stepUpdate(): boolean {
         const solo = this.solo();

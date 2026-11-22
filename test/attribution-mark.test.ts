@@ -65,8 +65,8 @@ describe('attribution mark screenshot opt-in', () => {
     });
 });
 
-describe('the built-in mark is Vela\'s', () => {
-    it('shows the Morning Star V and reveals the rest of the wordmark beside it, linking to the project', () => {
+describe('the built-in mark is Merklex\'s', () => {
+    it('shows the M mark and reveals the rest of the wordmark beside it, linking to the project', () => {
         const mark = createAttributionMark(stubDocument(), '#151619') as unknown as {
             href: string;
             title: string;
@@ -77,8 +77,8 @@ describe('the built-in mark is Vela\'s', () => {
         expect(symbol?.innerHTML).toBe(VELA_MARK_SVG);
         expect(letters?.className).toBe('vela-attr-wordmark');
         expect(letters?.innerHTML).toBe(VELA_LETTERS_SVG);
-        expect(mark.href).toContain('https://velacharts.dev/');
-        expect(mark.title).toBe('Charting by Vela');
+        expect(mark.href).toContain('https://merklex.io');
+        expect(mark.title).toBe('Charting by Merklex');
     });
 
     it('both halves are inline SVGs that paint via currentColor, on one shared height and baseline', () => {
@@ -87,9 +87,9 @@ describe('the built-in mark is Vela\'s', () => {
             expect(svg).toContain('currentColor');
             expect(svg).not.toContain('data:image/png');
         }
-        // Same viewBox y-range: drawn at one CSS height, the letters land on the V's baseline.
+        // Same viewBox y-range: drawn at one CSS height, the letters land on the M's baseline.
         const yRange = (svg: string) => svg.match(/viewBox="[\d.]+ (-?[\d.]+) [\d.]+ ([\d.]+)"/)?.slice(1);
-        expect(yRange(VELA_MARK_SVG)).toEqual(['-142', '148']);
+        expect(yRange(VELA_MARK_SVG)).toEqual(['0', '24']);
         expect(yRange(VELA_LETTERS_SVG)).toEqual(yRange(VELA_MARK_SVG));
     });
 });

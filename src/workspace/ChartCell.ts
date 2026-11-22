@@ -408,6 +408,7 @@ export class ChartCell {
                 visibleRange: seed.visibleRange,
                 theme: deps.theme,
                 live: deps.live,
+                lazyHistory: true,
                 // A RESTORED ledger is authoritative for the auto-added volume too: a
                 // slot persisted without it must come back without it (fresh slots
                 // keep the workspace default).

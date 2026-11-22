@@ -114,6 +114,7 @@ export class Vela {
                 session: options.session,
                 visibleRange: options.visibleRange,
                 data: options.data,
+                lazyHistory: options.lazyHistory,
             },
             live: options.live ?? false,
             theme,

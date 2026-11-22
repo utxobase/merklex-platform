@@ -29,6 +29,8 @@ export interface MarketConfig {
     symbol?: string;
     timeframe?: string;
     bars?: number;
+    /** Lazy-load older historical candles when the viewport scrolls near the beginning of loaded history. */
+    lazyHistory?: boolean;
     /** Trading session to show ({@link MarketSession}). Absent = the provider's default
      *  (`regular` on session markets); continuous markets ignore it entirely. */
     session?: MarketSession;
@@ -56,6 +58,8 @@ export interface MarketSwitch {
     symbol?: string;
     timeframe?: string;
     bars?: number;
+    /** Lazy-load older historical candles when the viewport scrolls near the beginning of loaded history. */
+    lazyHistory?: boolean;
     /** Switch the shown trading session (reloads like a timeframe change). */
     session?: MarketSession;
     data?: OHLCV[];
@@ -79,6 +83,8 @@ export interface MarketSnapshot {
     provider?: ProviderName;
     timeframe?: string;
     bars?: number;
+    /** Lazy-load older historical candles when the viewport scrolls near the beginning of loaded history. */
+    lazyHistory?: boolean;
     /** The shown trading session — undefined = the provider's default (regular). */
     session?: MarketSession;
     offline: boolean;

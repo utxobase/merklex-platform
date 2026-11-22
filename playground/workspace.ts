@@ -9,6 +9,10 @@
 import type { Vela } from "../src";
 import { VelaWorkspace } from "../src/workspace";
 import { BinanceProvider } from "../src/data/providers/binance";
+import { CoinbaseProvider } from "../src/data/providers/coinbase";
+import { HyperliquidProvider } from "../src/data/providers/hyperliquid";
+import { PineScriptEngine } from "../src/core/engine/pine-engine";
+import { COMMUNITY_INDICATORS } from "../src/core/engine/community-scripts";
 import { DemoEngine } from "./demo-engine";
 import { playgroundStorage } from "./persistence";
 import { addSampleMarks } from "./marks";
@@ -27,10 +31,17 @@ const ws = new VelaWorkspace("#workspace", {
     sol: { symbol: "SOLUSDT", timeframe: "240" },
     bnb: { symbol: "BNBUSDT", timeframe: "D" },
   },
-  providers: { binance: () => new BinanceProvider() },
-  engines: { demo: () => new DemoEngine() }, // ONE instance per cell (a worker engine would get a thread each)
-  defaultLanguage: "demo", // scripts added without a `language` run on the engine above
-  // No script manifest: the indicators dialog lists the built-in catalog only.
+  providers: {
+    binance: () => new BinanceProvider(),
+    coinbase: () => new CoinbaseProvider(),
+    hyperliquid: () => new HyperliquidProvider(),
+  },
+  engines: {
+    pine: () => new PineScriptEngine(),
+    demo: () => new DemoEngine(),
+  },
+  defaultLanguage: "pine",
+  indicators: [...COMMUNITY_INDICATORS],
   live: true,
   theme: "dark",
   autofocus: true, // the workspace IS the page — shortcuts work from the first keystroke

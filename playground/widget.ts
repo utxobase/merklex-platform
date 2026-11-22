@@ -16,6 +16,10 @@
 // …which is exactly what the addon's own playground does (repos/Vela-pinets, port 5192).
 import { VelaWorkspace } from '../src/workspace';
 import { BinanceProvider } from '../src/data/providers/binance';
+import { CoinbaseProvider } from '../src/data/providers/coinbase';
+import { HyperliquidProvider } from '../src/data/providers/hyperliquid';
+import { PineScriptEngine } from '../src/core/engine/pine-engine';
+import { COMMUNITY_INDICATORS } from '../src/core/engine/community-scripts';
 import { addSampleMarks } from './marks';
 import { DemoEngine, DEMO_SCRIPTS } from './demo-engine';
 import { playgroundStorage } from './persistence';
@@ -35,12 +39,17 @@ const ws = new VelaWorkspace('#chart', {
     autofocus: true, // the chart IS the page — shortcuts work from the first keystroke
     persist: 'vela-widget', // → 'vela-play:vela-widget' in devtools (the page's historical key)
     storage,
-    providers: { binance: () => new BinanceProvider() },
-    engines: { demo: () => new DemoEngine() }, // swap for `pine: () => new PineWorkerEngine()` (see the header)
-    defaultLanguage: 'demo', // scripts added without a `language` run on the engine above
-    // No script manifest: the indicators dialog lists the built-in catalog only. Scripts
-    // reach the chart through the Code panel below (or an `indicators` manifest — see the
-    // commented option further down).
+    providers: {
+        binance: () => new BinanceProvider(),
+        coinbase: () => new CoinbaseProvider(),
+        hyperliquid: () => new HyperliquidProvider(),
+    },
+    engines: {
+        pine: () => new PineScriptEngine(),
+        demo: () => new DemoEngine(),
+    },
+    defaultLanguage: 'pine',
+    indicators: [...COMMUNITY_INDICATORS],
 
     // ── The rest of the CHART options, at their defaults — uncomment to play ─────────
     // bars: 1000,                     // history depth to load (paints progressively: newest window first)

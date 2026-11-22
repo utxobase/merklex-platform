@@ -1,5 +1,5 @@
-// The in-chart ATTRIBUTION mark — Vela's Morning Star V at the bottom-left of the plot,
-// completing its wordmark ("ela™") on hover and linking to the project. Rendered by DEFAULT on every
+// The in-chart ATTRIBUTION mark — Merklex "M" at the bottom-left of the plot,
+// completing its wordmark ("erklex") on hover and linking to the project. Rendered by DEFAULT on every
 // chart. Per the NOTICE file, products may disable it (`renderer.set('attribution', false)`)
 // ONLY if they display an equivalent visible attribution elsewhere in their UI, which the
 // same file also allows them to restyle or reposition to fit their design.
@@ -13,7 +13,7 @@ import { css } from '@luxalgo/vela-ui/css';
 
 
 /** Where the mark links — the canonical project page. */
-export const ATTRIBUTION_URL = 'https://velacharts.dev/?utm_source=vela&utm_medium=attribution';
+export const ATTRIBUTION_URL = 'https://merklex.io';
 
 const STYLE_ID = 'vela-attribution-styles';
 const CSS = css`@layer vela.chrome {
@@ -128,8 +128,8 @@ export function createCustomMark(doc: Document, html: string, background: string
     return el;
 }
 
-/** The mark's tooltip; Vela's name is never translated. */
-const ATTRIBUTION_LABEL = msg('chart.attribution', 'Charting by Vela');
+/** The mark's tooltip; Merklex's name is never translated. */
+const ATTRIBUTION_LABEL = msg('chart.attribution', 'Charting by Merklex');
 
 /** Re-read the built-in mark's tooltip in `i18n`'s language; a host's own mark keeps its words. */
 export function relabelAttributionMark(el: HTMLElement, i18n?: Translator | null): void {

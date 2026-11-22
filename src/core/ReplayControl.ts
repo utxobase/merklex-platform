@@ -63,6 +63,7 @@ export type ReplayTickSource = (
 export interface ReplayController {
     replayStart(opts: ReplayStartOptions): Promise<void>;
     replayStep(): boolean;
+    replayStepBack?(): boolean;
     replayStepUpdate(): boolean;
     replayPlay(intervalMs?: number): void;
     replayPause(): void;
@@ -105,6 +106,12 @@ export class ReplayControl {
      *  Returns false when replay is off or nothing is left. */
     step(): boolean {
         return this.ctrl.replayStep();
+    }
+
+    /** Rewind the replay by one bar, moving the current bar back into the queue.
+     *  Returns false when replay is off or already at the earliest bar. */
+    stepBack(): boolean {
+        return this.ctrl.replayStepBack?.() ?? false;
     }
 
     /** Reveal the next UPDATE: with {@link setTicks}, the next tick of the forming bar — or

@@ -158,5 +158,11 @@ export type { Resolved, ParsedSymbol } from './data/ProviderRegistry';
 export type { SceneInspection, IndicatorSummary } from './core/engine/inspect';
 export type { VisibleRangePreset } from './core/visible-range';
 
+// Scripting engines & community scripts
+export { PineScriptEngine, parsePineScript } from './core/engine/pine-engine';
+export { COMMUNITY_SCRIPTS, COMMUNITY_INDICATORS, type CommunityScript } from './core/engine/community-scripts';
+export { PineEditor, type PineEditorOptions, type PineEditorDeps } from './widget/pine-editor';
+export { BarReplayBar, type BarReplayBarDeps } from './widget/bar-replay';
+
 // The plugin SDK surface (also available as the `vela/plugin` subpath).
 export * from './plugin';

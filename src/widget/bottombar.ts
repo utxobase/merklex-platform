@@ -10,11 +10,13 @@ import type { Unsubscribe } from '../core/util/types';
 import { SecondClock, clockCorrection, type WallClock } from '../core/util/wall-clock';
 import { DropdownMenu } from '@luxalgo/vela-ui/dropdown-menu';
 import { Tooltip } from '@luxalgo/vela-ui/tooltip';
-import { iconEl } from '@luxalgo/vela-ui/icons';
+import { iconEl, registerIcon } from '@luxalgo/vela-ui/icons';
 import { injectChromeStyles } from '../ui/chromeStyles';
 import { timezoneMenuRows, tzButtonLabel, resolveTimezone } from './timezones';
 import { css } from '@luxalgo/vela-ui/css';
 import { t } from '@luxalgo/vela-ui/t';
+
+registerIcon('code', '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m5 4.5-3.5 3.5L5 11.5m6-7 3.5 3.5L11 11.5"/></svg>');
 
 export interface RangePreset {
     /** Button label. */
@@ -124,6 +126,25 @@ const CSS = css`@layer vela.chrome {
     font-size: 14px;
 }
 .vela-bb-settings:hover { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-bb-pine-btn {
+    all: unset;
+    box-sizing: border-box;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 9px;
+    margin-inline-start: 8px;
+    border-radius: ${t.radius.sm};
+    font-weight: 600;
+    font-size: 11px;
+    color: ${t.fg.muted};
+    background: ${t.surface.elev};
+    border: 1px solid ${t.border};
+    cursor: pointer;
+}
+.vela-bb-pine-btn:hover { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-bb-pine-btn[data-active='1'] { color: ${t.fg.bright}; background: ${t.accent}; border-color: ${t.accent}; }
 
 }`;
 
@@ -141,6 +162,8 @@ export interface BottombarOptions {
     /** RTH/ETH toggled by the user. Fires only while the toggle is ENABLED (see {@link Bottombar.setSession}). */
     onSession?: (session: 'regular' | 'extended') => void;
     onSettingsClick?: () => void;
+    /** Open/toggle Pine Editor bottom strip. */
+    onPineEditorClick?: () => void;
     /** The workspace's translator (labels, the clock, the zone menu). Absent: English. */
     i18n?: Translator;
 }
@@ -151,6 +174,7 @@ const TEXT = {
     regular: msg('widget.bottombar.regular', 'RTH'),
     extended: msg('widget.bottombar.extended', 'ETH'),
     chartSettings: msg('widget.bottombar.chartSettings', 'Chart settings'),
+    pineEditor: msg('widget.bottombar.pineEditor', 'Pine Editor'),
 };
 
 /** The range chips' labels; a chip's id stays its identity. */
@@ -186,6 +210,8 @@ export class Bottombar {
     private readonly unsubClock: Unsubscribe;
     private readonly i18n: Translator | null;
     private readonly settingsBtn: HTMLButtonElement;
+    private pineBtn: HTMLButtonElement | null = null;
+    private pineLabelEl: HTMLElement | null = null;
 
     constructor(host: HTMLElement, opts: BottombarOptions) {
         this.i18n = opts.i18n ?? null;
@@ -205,6 +231,21 @@ export class Bottombar {
                 opts.onRange(preset);
             });
             this.rangeButtons.set(preset.id, b);
+            this.el.appendChild(b);
+        }
+        if (opts.onPineEditorClick) {
+            const b = doc.createElement('button');
+            b.type = 'button';
+            b.className = 'vela-bb-pine-btn';
+            b.setAttribute('aria-label', this.t(TEXT.pineEditor));
+            const icon = iconEl('code', doc);
+            if (icon) b.appendChild(icon);
+            const label = doc.createElement('span');
+            label.textContent = this.t(TEXT.pineEditor);
+            this.pineLabelEl = label;
+            b.appendChild(label);
+            b.addEventListener('click', () => opts.onPineEditorClick?.());
+            this.pineBtn = b;
             this.el.appendChild(b);
         }
         const spacer = doc.createElement('span');
@@ -294,6 +335,12 @@ export class Bottombar {
         }
     }
 
+    /** Highlight the Pine Editor button when active. */
+    setPineEditorActive(active: boolean): void {
+        if (active) this.pineBtn?.setAttribute('data-active', '1');
+        else this.pineBtn?.removeAttribute('data-active');
+    }
+
     /**
      * Reflect the ACTIVE chart's session posture. `enabled: false` (a continuous
      * market, or metadata not landed yet) HIDES the toggle entirely — RTH/ETH is
@@ -332,6 +379,10 @@ export class Bottombar {
         this.sessionButtons.get('extended')!.textContent = this.t(TEXT.extended);
         this.settingsBtn.setAttribute('aria-label', this.t(TEXT.chartSettings));
         this.settingsTip?.setContent(this.t(TEXT.chartSettings));
+        if (this.pineBtn && this.pineLabelEl) {
+            this.pineBtn.setAttribute('aria-label', this.t(TEXT.pineEditor));
+            this.pineLabelEl.textContent = this.t(TEXT.pineEditor);
+        }
         this.tzMenu.setItems(this.tzItems());
         this.tick();
     }

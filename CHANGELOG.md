@@ -2,6 +2,16 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Added
+
+- **Interactive bar replay toolbar.** A floating playback bar lets you step through market history, jump to any past candle with an interactive cut line, step forward or backward one candle at a time, adjust replay speed from 0.1s to 5s per bar, and scrub through the loaded timeline. The Replay button in the top bar or Alt+R opens and closes the toolbar.
+- **Lazy-load historical candles on scroll and replay.** Scrolling back toward the earliest loaded bar or scrubbing into past history automatically fetches older candles behind the chart, keeping the current viewport in place so candles do not jump.
+- **Script editor dock and built-in indicator engine.** An editor docked above the bottom bar lets you write, edit, and execute indicator scripts with live compilation, syntax line numbering, tab indentation, and community templates. The Pine Editor button in the bottom bar or Alt+E opens the drawer.
+- **Branding and attribution watermark.** The in-chart attribution mark and links have been updated to Merklex.
+
+
 ## [0.10.17]
 
 ### Fixed

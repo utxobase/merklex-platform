@@ -213,6 +213,8 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     // ── deep-history backfill (older chunks streaming in behind the interactive chart) ──
     /** Where the history load stands. Stamped into new sessions + every bar notification. */
     private historyState: 'backfill' | 'complete' = 'complete';
+    private lazyLoadingHistory = false;
+    private hitGenesis = false;
     /** Invalidates detached async work (backfill loops, in-flight loads, gap heals):
      *  bumped by init(), setMarket() and destroy(). */
     private generation = 0;
@@ -395,6 +397,10 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     private onViewportChange(range: VisibleRange): void {
         this.visibleRange = { left: range.from, right: range.to };
         this.events.emit('viewport:changed', { from: range.from, to: range.to });
+        const shouldLazyLoad = Boolean(this.config.market.lazyHistory || this.replayQueue !== null);
+        if (shouldLazyLoad && this.rawBars.length > 0 && range.from <= this.rawBars[0]!.time + 50 * this.barIntervalMs()) {
+            void this.lazyLoadOlderHistory();
+        }
         if (this.viewportTimer != null) clearTimeout(this.viewportTimer);
         this.viewportTimer = setTimeout(() => {
             this.viewportTimer = null;
@@ -429,8 +435,65 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         const gen = ++this.generation;
         this.progressiveAbort?.abort(); // the superseded load's source stops polling promptly
         this.progressiveAbort = null;
+        this.lazyLoadingHistory = false;
+        this.hitGenesis = false;
         for (const w of this.supersedeWaiters.splice(0)) w();
         return gen;
+    }
+
+    /**
+     * Lazy-load a chunk of older historical candles when the viewport scrolls near the
+     * oldest loaded bar. Runs in the background and prepends bars with preserveView: true
+     * so the candles don't jump on screen.
+     */
+    private async lazyLoadOlderHistory(): Promise<void> {
+        if (
+            this.lazyLoadingHistory ||
+            this.hitGenesis ||
+            !this.canHeal() ||
+            typeof this.feed.loadRange !== 'function' ||
+            this.rawBars.length === 0 ||
+            this.switchingMarket
+        ) {
+            return;
+        }
+        const gen = this.generation;
+        this.lazyLoadingHistory = true;
+        try {
+            const oldest = this.rawBars[0]!.time;
+            const step = 500;
+            const chunk = await this.feed.loadRange(this.config.market, {
+                to: oldest,
+                limit: step + 1,
+            });
+            if (this.generation !== gen || this.rawBars.length === 0) return;
+            const head = chunk.filter((b) => b.time < oldest);
+            if (head.length === 0) {
+                this.hitGenesis = true;
+                return;
+            }
+            for (let i = 1; i < head.length; i += 1) {
+                if (head[i]!.time <= head[i - 1]!.time) {
+                    this.hitGenesis = true;
+                    return;
+                }
+            }
+            if (this.replayQueue) {
+                this.mergeHistoryIntoReplay(head);
+            } else {
+                this.setBarSeries([...head, ...this.rawBars], { preserveView: true });
+                this.notifySessionsBars('backfill');
+            }
+            this.events.emit('history:progress', { loaded: this.rawBars.length, target: this.rawBars.length });
+        } catch (e) {
+            if (isDataUnavailableError(e)) {
+                this.hitGenesis = true;
+            }
+        } finally {
+            if (this.generation === gen) {
+                this.lazyLoadingHistory = false;
+            }
+        }
     }
 
     /**
@@ -837,6 +900,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
                 const needed = Math.min(Math.ceil((Date.now() - carried.left) / this.barIntervalMs()) + 50, 5000);
                 if (needed > (m.bars ?? 500)) m.bars = needed;
             }
+            if (next.lazyHistory !== undefined) m.lazyHistory = next.lazyHistory;
             if (next.data !== undefined) m.data = next.data;
             else if (next.symbol !== undefined) delete m.data; // offline → provider switch
             // Consumed by THIS load only (overwritten every switch); a session-only flip
@@ -1171,6 +1235,53 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         this.prefetchTicks();
         return true;
     }
+
+    /** Rewind the replay by one bar: pop the latest visible bar back into replayQueue. */
+   
+/** Rewind the replay by one bar: pop the latest visible bar back into replayQueue. */
+replayStepBack(): boolean {
+    const queue = this.replayQueue;
+
+    if (!queue || this.rawBars.length <= 1) {
+        return false;
+    }
+
+    // Stop playback before changing the visible candle series.
+    if (this.replayPlaying) {
+        this.replayPause();
+    }
+
+    // Cancel pending tick requests so stale data cannot affect the rewind.
+    this.dropTickFetches();
+
+    // Complete and settle a partially revealed candle before removing it.
+    this.settleFormingBar();
+
+    const bar = this.rawBars[this.rawBars.length - 1]!;
+    const remainingBars = this.rawBars.slice(0, -1);
+
+    // Put the removed candle back at the front of the replay queue.
+    queue.unshift(bar);
+
+    // Restore the chart without resetting its viewport.
+    this.setBarSeries(remainingBars, { preserveView: true });
+
+    // Recalculate indicators and chart consumers against the shortened series.
+    this.restartBarConsumers({ blank: true });
+
+    const newCursor = remainingBars[remainingBars.length - 1]!.time;
+
+    this.events.emit('replay:step', {
+        cursorTime: newCursor,
+        remaining: queue.length,
+    });
+
+    // Prepare tick data for the candle that can now be replayed again.
+    this.prefetchTicks();
+
+    return true;
+}
+
 
     /**
      * Follow up a replay carried onto a new series of the same symbol (another timeframe or

@@ -51,7 +51,12 @@ export function foldGroups(list: readonly SymbolDescriptor[]): SymbolDescriptor[
 }
 
 /** The pinned head of the empty-query list (majors first, like the reference picker). */
-const TOP_TICKERS = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT', 'DOGEUSDT', 'ADAUSDT', 'LINKUSDT'];
+export const TOP_TICKERS = [
+    'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT', 'DOGEUSDT', 'ADAUSDT', 'AVAXUSDT', 'LINKUSDT', 'SUIUSDT', 'PEPEUSDT', 'NEARUSDT',
+    'BTC-USD', 'ETH-USD', 'SOL-USD',
+    'AAPL', 'TSLA', 'NVDA', 'MSFT', 'AMZN', 'GOOGL', 'META', 'SPY', 'QQQ',
+    'EURUSD', 'GBPUSD', 'USDJPY', 'GOLD',
+];
 
 /** Deterministic avatar hue from a ticker (self-contained — no external icon service). */
 export function avatarColor(ticker: string): string {

@@ -34,7 +34,7 @@ const CSS = css`@layer vela.chrome {
     font-size: ${t.fontSize.md};
     flex: none;
 }
-.vela-widget-symbol, .vela-widget-tf, .vela-widget-style, .vela-widget-indicators, .vela-widget-action-left {
+.vela-widget-symbol, .vela-widget-tf, .vela-widget-style, .vela-widget-indicators, .vela-widget-replay, .vela-widget-action-left {
     all: unset;
     box-sizing: border-box;
     display: inline-flex;
@@ -57,10 +57,11 @@ const CSS = css`@layer vela.chrome {
     padding: 0 10px;
     gap: 7px;
 }
-.vela-widget-tf, .vela-widget-style, .vela-widget-indicators, .vela-widget-action-left {
+.vela-widget-tf, .vela-widget-style, .vela-widget-indicators, .vela-widget-replay, .vela-widget-action-left {
     color: ${t.fg.bright};
 }
-.vela-widget-symbol:hover, .vela-widget-tf:hover, .vela-widget-style:hover, .vela-widget-indicators:hover, .vela-widget-action-left:hover { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-widget-symbol:hover, .vela-widget-tf:hover, .vela-widget-style:hover, .vela-widget-indicators:hover, .vela-widget-replay:hover, .vela-widget-action-left:hover { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-widget-replay[data-active='1'] { background: ${t.hover.strong}; color: ${t.accent}; }
 /* Timeframe cluster: duration-sorted favorite chips, highlight in place, caret
    opening the full dropdown. With no favorites the caret is the merged trigger
    (label + chevron). An unstarred current value sits as an extra chip by the caret. */
@@ -208,6 +209,7 @@ export interface TopbarOptions {
         glyph?: () => string;
     };
     onIndicatorsClick?: () => void;
+    onReplayClick?: () => void;
     /** Unified undo/redo (same stack as Ctrl+Z / Ctrl+Y). Enabled state is pushed with
      *  {@link Topbar.setHistoryState}. */
     onUndoClick?: () => void;
@@ -230,6 +232,7 @@ export interface TopbarOptions {
 const TEXT = {
     timeframes: msg('widget.topbar.timeframes', 'Timeframes'),
     indicators: msg('widget.topbar.indicators', 'Indicators'),
+    replay: msg('widget.topbar.replay', 'Replay'),
     undo: msg('widget.topbar.undo', 'Undo'),
     redo: msg('widget.topbar.redo', 'Redo'),
     screenshot: msg('widget.topbar.screenshot', 'Download screenshot'),
@@ -268,6 +271,7 @@ export class Topbar {
     private readonly panelsHost: HTMLElement;
     private undoBtn!: HTMLButtonElement;
     private redoBtn!: HTMLButtonElement;
+    private replayBtn: HTMLButtonElement | null = null;
     private alertsBtn!: HTMLButtonElement;
     private panelBtns = new Map<string, HTMLButtonElement>();
     private panelTooltips: Tooltip[] = [];
@@ -363,6 +367,17 @@ export class Topbar {
             indicatorsBtn.addEventListener('click', opts.onIndicatorsClick);
         }
 
+        let replayBtn: HTMLButtonElement | null = null;
+        if (opts.onReplayClick && vis('replay')) {
+            replayBtn = doc.createElement('button');
+            replayBtn.className = 'vela-widget-replay';
+            const label = doc.createTextNode(this.t(TEXT.replay));
+            replayBtn.append(iconEl('replay', doc), label);
+            this.relabels.push(() => (label.textContent = this.t(TEXT.replay)));
+            replayBtn.addEventListener('click', opts.onReplayClick);
+            this.replayBtn = replayBtn;
+        }
+
         // Right-hand cluster: contributed actions, then icon-only tools — the side-panel
         // toggles (filled by the dock), screenshot and full screen. Labels live in their tooltips.
         this.actionsHost = doc.createElement('span');
@@ -417,7 +432,7 @@ export class Topbar {
         // controls carry a trailing hairline (except as a side's last entry); `actions`
         // is the FLOW slot for unlisted contributed actions; any other unknown id is a
         // PINNED slot for the contributed action with that id (filled by renderActions).
-        const primaries = new Set(['symbol', 'timeframes', 'style', 'layout', 'indicators']);
+        const primaries = new Set(['symbol', 'timeframes', 'style', 'layout', 'indicators', 'replay']);
         const pinSlot = (id: string, left: boolean): HTMLElement[] => {
             const slot = doc.createElement('span');
             slot.className = 'vela-widget-action-pin';
@@ -451,6 +466,8 @@ export class Topbar {
                     return this.layoutButton ? [this.layoutButton] : [];
                 case 'indicators':
                     return overridden(id, left) ?? (indicatorsBtn ? [indicatorsBtn] : []);
+                case 'replay':
+                    return this.replayBtn ? [this.replayBtn] : [];
                 case 'actions':
                     return left ? [this.leftActionsHost, this.leftActionsSep] : [this.actionsHost];
                 case 'undo-redo':
@@ -692,6 +709,12 @@ export class Topbar {
 
     setIndicatorCount(_n: number): void {
         // Count badge intentionally hidden — kept as a no-op so hosts can keep calling it.
+    }
+
+    setReplayActive(active: boolean): void {
+        if (!this.replayBtn) return;
+        if (active) this.replayBtn.dataset.active = '1';
+        else delete this.replayBtn.dataset.active;
     }
 
     /** Hide or show a rendered built-in item (and its trailing hairline). An item the

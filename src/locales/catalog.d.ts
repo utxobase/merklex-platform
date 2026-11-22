@@ -2327,8 +2327,17 @@ export interface VelaCoreMessageCatalog {
     'ui.treemap.all': string;
     'ui.treemap.zoomIn': string;
     'vela.sidebar.label': string;
+    'widget.barReplay.exit': string;
+    'widget.barReplay.jump': string;
+    'widget.barReplay.pause': string;
+    'widget.barReplay.play': string;
+    'widget.barReplay.speed': string;
+    'widget.barReplay.step': string;
+    'widget.barReplay.stepBack': string;
+    'widget.barReplay.title': string;
     'widget.bottombar.chartSettings': string;
     'widget.bottombar.extended': string;
+    'widget.bottombar.pineEditor': string;
     'widget.bottombar.range.1d': string;
     'widget.bottombar.range.1m': string;
     'widget.bottombar.range.1y': string;
@@ -2544,6 +2553,7 @@ export interface VelaCoreMessageCatalog {
     'widget.topbar.indicators': string;
     'widget.topbar.layout': string;
     'widget.topbar.redo': string;
+    'widget.topbar.replay': string;
     'widget.topbar.screenshot': string;
     'widget.topbar.switchTimeframe': string;
     'widget.topbar.timeframe': string;
