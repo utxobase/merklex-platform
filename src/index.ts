@@ -131,6 +131,8 @@ export type {
     VisibleRange,
     VisibleRangeOptions,
     DataWindowReadout,
+    ChartExportPayload,
+    ChartExportSeriesColumn,
     DrawingActionView,
     DataWindowGroup,
     DataWindowRow,

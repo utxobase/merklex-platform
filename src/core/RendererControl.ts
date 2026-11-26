@@ -1,4 +1,4 @@
-import type { AxisLongPressEvent, ClickEvent, CrosshairEvent, DataWindowReadout, IChartRenderer, DrawingActionView, LegendActionView, LegendCalloutView, RendererCapabilities } from './ports/IChartRenderer';
+import type { AxisLongPressEvent, ClickEvent, CrosshairEvent, DataWindowReadout, ChartExportPayload, IChartRenderer, DrawingActionView, LegendActionView, LegendCalloutView, RendererCapabilities } from './ports/IChartRenderer';
 import type { Unsubscribe } from './util/types';
 import type { WallClock } from './util/wall-clock';
 import type { SymbolPickerFn } from './model/inputs';
@@ -184,6 +184,14 @@ export class RendererControl {
      */
     dataWindowReadout(): DataWindowReadout | null {
         return this.renderer.getDataWindowReadout?.() ?? null;
+    }
+
+    /**
+     * Export all loaded price bars and active indicator series values for downstream
+     * analysis, CSV or JSON downloads.
+     */
+    getExportData(): ChartExportPayload | null {
+        return this.renderer.getExportData?.() ?? null;
     }
 
     /**

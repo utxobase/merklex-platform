@@ -235,3 +235,4 @@ No scripting engine ships with this package; the Pine Script® addon
 
 [license-img]: https://img.shields.io/badge/license-Apache--2.0-blue.svg
 [license-link]: LICENSE
+# Merklex-Chart

@@ -318,9 +318,16 @@ export class WorkspaceReplay {
                 if (!this.rejoining.delete(id) || !this.session) return;
                 void this.startCell(cell, this.session.clock).then(() => this.syncPlayback());
             }),
-            chart.on('replay:step', (e) => {
-                if (this.session && !this.stepping && isActive()) this.bus.emit('replay:step', e);
-            }),
+          chart.on('replay:step', (e) => {
+    if (!this.session || this.stepping) return;
+
+    // Keep the workspace clock synchronized with single-chart replay.
+    if (this.solo() === chart) {
+        this.session.clock = barClose(e.cursorTime, chart.market.timeframe);
+    }
+
+    if (isActive()) this.bus.emit('replay:step', e);
+}),
             chart.on('replay:tick', (e) => {
                 if (this.session && isActive()) this.bus.emit('replay:tick', e);
             }),

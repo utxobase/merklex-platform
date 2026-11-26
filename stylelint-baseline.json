@@ -39,6 +39,12 @@
     "src/renderers/shared/IndicatorInputsDialog.ts": {
         "declaration-no-important": 1
     },
+    "src/widget/bar-replay.ts": {
+        "declaration-no-important": 1,
+        "selector-class-pattern": 2,
+        "unit-disallowed-list": 2,
+        "vela/token-values": 4
+    },
     "src/widget/bottombar.ts": {
         "selector-class-pattern": 2
     },
@@ -75,6 +81,12 @@
         "selector-max-compound-selectors": 2,
         "selector-max-specificity": 3,
         "vela/token-values": 8
+    },
+    "src/widget/pine-editor.ts": {
+        "declaration-no-important": 3,
+        "declaration-property-value-disallowed-list": 1,
+        "property-disallowed-list": 1,
+        "vela/token-values": 4
     },
     "src/widget/price-scale-drawer.ts": {
         "vela/token-values": 2

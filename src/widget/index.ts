@@ -86,3 +86,10 @@ export {
     type IndicatorManifestEntry,
     type ResolvedIndicator,
 } from './indicators';
+export {
+    exportChartToCsv,
+    exportChartToJson,
+    triggerFileDownload,
+    type CsvExportOptions,
+    type JsonExportMeta,
+} from './export-data';

@@ -18,6 +18,8 @@ import type {
     DataWindowOHLC,
     DataWindowGroup,
     DataWindowReadout,
+    ChartExportPayload,
+    ChartExportSeriesColumn,
     RendererRootAttributes,
 } from '../../core/ports/IChartRenderer';
 import type { VelaTheme } from '../../core/options';
@@ -3446,6 +3448,56 @@ export class NativeRenderer implements IChartRenderer {
         const pricePane = this.dataWindowPricePane();
         const parts = bar ? formatStampParts(bar.time, displayZone(this.scene.timezone, this.coords.barInterval)) : { date: '', time: '' };
         return { date: parts.date, time: parts.time, ohlc: this.dataWindowOHLC(bar, pricePane), groups: this.dataWindowGroups(idx, pricePane) };
+    }
+
+    /** Export all loaded price bars and active indicator series values for downstream CSV/JSON export. */
+    getExportData(): ChartExportPayload {
+        const bars = [...this.bars];
+        const series: ChartExportSeriesColumn[] = [];
+        const usedNames = new Set<string>();
+
+        for (const model of this.scene.indicators.values()) {
+            if (model.legend === false) continue;
+            if (model.native?.type === 'volume') continue;
+            const off = this.scene.offsetOf(model.id);
+            for (const s of model.series) {
+                if (s.kind === 'markers') continue;
+                const baseName = model.series.length > 1
+                    ? `${this.modelTitle(model)} (${this.seriesTitle(s, model)})`
+                    : (s.title && s.title !== 'Plot' && s.title !== this.modelTitle(model))
+                        ? `${this.modelTitle(model)} (${this.seriesTitle(s, model)})`
+                        : this.modelTitle(model);
+                let name = baseName;
+                if (usedNames.has(name)) {
+                    let suffix = 2;
+                    while (usedNames.has(`${baseName} (${suffix})`)) suffix += 1;
+                    name = `${baseName} (${suffix})`;
+                }
+                usedNames.add(name);
+
+                const values: Array<number | null> = new Array(bars.length);
+                for (let i = 0; i < bars.length; i++) {
+                    const sIdx = i - off;
+                    if (sIdx < 0) {
+                        values[i] = null;
+                        continue;
+                    }
+                    let val: number | null | undefined;
+                    if (s.kind === 'candle' || s.kind === 'bar') {
+                        val = s.bars[sIdx]?.close;
+                    } else if (isLineLikeSeries(s)) {
+                        val = s.points[sIdx]?.value;
+                    }
+                    values[i] = val != null && Number.isFinite(val) ? val : null;
+                }
+                series.push({
+                    id: `${model.id}_${s.id}`,
+                    name,
+                    values,
+                });
+            }
+        }
+        return { bars, series };
     }
 
     private dataWindowPricePane(): PaneNode | null {

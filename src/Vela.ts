@@ -1,4 +1,4 @@
-import type { IChartRenderer, VisibleRange } from './core/ports/IChartRenderer';
+import type { IChartRenderer, VisibleRange, ChartExportPayload } from './core/ports/IChartRenderer';
 import type { ScriptingEngine } from './core/ports/ScriptingEngine';
 import type { MarketDataFeed, SymbolFacts } from './core/ports/MarketDataFeed';
 import type { VisibleRangePreset } from './core/visible-range';
@@ -250,6 +250,14 @@ export class Vela {
      *  host panels (object trees, indicator lists) with per-id visibility/removal. */
     indicators(): IndicatorHandle[] {
         return this.orchestrator.listIndicators();
+    }
+
+    /**
+     * Export all loaded price bars and active indicator series values for downstream
+     * analysis, CSV or JSON downloads.
+     */
+    exportData(): ChartExportPayload | null {
+        return this.renderer.getExportData();
     }
 
     /**

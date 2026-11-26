@@ -222,6 +222,19 @@ export interface DataWindowReadout {
     groups: DataWindowGroup[];
 }
 
+/** A series column for chart data export (CSV/JSON). */
+export interface ChartExportSeriesColumn {
+    id: string;
+    name: string;
+    values: Array<number | null>;
+}
+
+/** The chart data and indicator values ready for export. */
+export interface ChartExportPayload {
+    bars: OHLCV[];
+    series: ChartExportSeriesColumn[];
+}
+
 /** Raised by the renderer when the user edits an input in the settings dialog. */
 export interface InputChangeEvent {
     indicatorId: string;
@@ -531,6 +544,12 @@ export interface IChartRenderer {
      * {@link screenshot}, for hosts that composite several charts into one image.
      */
     screenshotCanvas?(): HTMLCanvasElement | null;
+
+    /**
+     * Export all loaded price bars and active indicator series values — for CSV/JSON export.
+     * Optional: a renderer that doesn't track indicator series omits it.
+     */
+    getExportData?(): ChartExportPayload;
 
     /**
      * Snapshot the renderer's full cosmetic configuration as a serializable,

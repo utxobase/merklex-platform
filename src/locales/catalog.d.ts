@@ -2549,6 +2549,10 @@ export interface VelaCoreMessageCatalog {
     'widget.topbar.currentLayout': string;
     'widget.topbar.currentStyle': string;
     'widget.topbar.currentTimeframe': string;
+    'widget.topbar.export': string;
+    'widget.topbar.exportCsv': string;
+    'widget.topbar.exportCsvUnix': string;
+    'widget.topbar.exportJson': string;
     'widget.topbar.fullscreen': string;
     'widget.topbar.indicators': string;
     'widget.topbar.layout': string;
@@ -2569,6 +2573,8 @@ export interface VelaCoreMessageCatalog {
     'workspace.alerts.untitled': string;
     'workspace.data.unavailable': string;
     'workspace.data.unavailableFallback': string;
+    'workspace.export.noData': string;
+    'workspace.export.success': string;
     'workspace.fullscreen.hint': string;
     'workspace.indicators.builtIn': string;
     'workspace.keys.category.chart': string;

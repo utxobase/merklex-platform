@@ -7,7 +7,7 @@ import type { MessageArgs, MessageLike, Translator } from '../core/i18n/types';
 import { DropdownMenu, type MenuItemDescriptor } from '@luxalgo/vela-ui/dropdown-menu';
 import { Tooltip } from '@luxalgo/vela-ui/tooltip';
 import { LayoutPicker, type LayoutPickerShape } from './layout-picker';
-import { iconEl, iconMarkup, registerIcon } from '@luxalgo/vela-ui/icons';
+import { iconEl, iconMarkup, registerIcon, svg16 } from '@luxalgo/vela-ui/icons';
 import { injectChromeStyles } from '../ui/chromeStyles';
 import { chartType } from '../chart-types/registry';
 import { topbarActionOverride, widgetActions, type SidePanelButton, type WidgetContext } from './contributions';
@@ -175,6 +175,8 @@ export function priceStyleIcon(id: string): string | undefined {
     return undefined;
 }
 
+registerIcon('export', svg16('<path d="M8 2.5v7.5M4.5 7 8 10.5 11.5 7M2.5 13.5h11"/>'));
+
 export interface TopbarOptions {
     symbol: string;
     onSymbolClick?: () => void;
@@ -214,6 +216,7 @@ export interface TopbarOptions {
      *  {@link Topbar.setHistoryState}. */
     onUndoClick?: () => void;
     onRedoClick?: () => void;
+    onExportClick?: (format: 'csv' | 'csv-unix' | 'json') => void;
     onScreenshotClick?: () => void;
     /** Omitted ⇒ no full screen button: the shell has no full screen to enter. */
     onFullscreenClick?: () => void;
@@ -235,6 +238,10 @@ const TEXT = {
     replay: msg('widget.topbar.replay', 'Replay'),
     undo: msg('widget.topbar.undo', 'Undo'),
     redo: msg('widget.topbar.redo', 'Redo'),
+    export: msg('widget.topbar.export', 'Export chart data'),
+    exportCsv: msg('widget.topbar.exportCsv', 'Export CSV (ISO Date)'),
+    exportCsvUnix: msg('widget.topbar.exportCsvUnix', 'Export CSV (UNIX Time)'),
+    exportJson: msg('widget.topbar.exportJson', 'Export JSON'),
     screenshot: msg('widget.topbar.screenshot', 'Download screenshot'),
     fullscreen: msg('widget.topbar.fullscreen', 'Full screen'),
     alerts: msg('widget.topbar.alerts', 'Alerts'),
@@ -272,6 +279,7 @@ export class Topbar {
     private undoBtn!: HTMLButtonElement;
     private redoBtn!: HTMLButtonElement;
     private replayBtn: HTMLButtonElement | null = null;
+    private readonly exportMenu: DropdownMenu | null = null;
     private alertsBtn!: HTMLButtonElement;
     private panelBtns = new Map<string, HTMLButtonElement>();
     private panelTooltips: Tooltip[] = [];
@@ -400,6 +408,18 @@ export class Topbar {
             this.redoBtn = doc.createElement('button');
         }
         this.setHistoryState(false, false);
+        const exportBtn = vis('export') ? tool('vela-widget-export', 'export', TEXT.export) : null;
+        if (exportBtn) {
+            this.exportMenu = new DropdownMenu({
+                trigger: exportBtn,
+                triggerId: 'vela-topbar-export',
+                host,
+                side: 'bottom',
+                align: 'end',
+                items: this.exportItems(),
+                onSelect: (id) => opts.onExportClick?.(id as 'csv' | 'csv-unix' | 'json'),
+            });
+        }
         const screenshotBtn = vis('screenshot') && !topbarActionOverride('screenshot') ? tool('vela-widget-screenshot', 'camera', TEXT.screenshot, opts.onScreenshotClick) : null;
         const fullscreenBtn = vis('fullscreen') && opts.onFullscreenClick ? tool('vela-widget-fullscreen', 'maximize', TEXT.fullscreen, opts.onFullscreenClick) : null;
         this.alertsBtn = vis('alerts') ? tool('vela-widget-alerts', 'bell', TEXT.alerts) : doc.createElement('button');
@@ -476,6 +496,8 @@ export class Topbar {
                     return [this.alertsBtn];
                 case 'panels':
                     return [this.panelsHost];
+                case 'export':
+                    return exportBtn ? [exportBtn] : [];
                 case 'screenshot':
                     return overridden(id, left) ?? (screenshotBtn ? [screenshotBtn] : []);
                 case 'fullscreen':
@@ -768,6 +790,7 @@ export class Topbar {
         if (this.hairlineRaf) win?.cancelAnimationFrame(this.hairlineRaf);
         this.tfMenu.destroy();
         this.styleMenu.destroy();
+        this.exportMenu?.destroy();
         this.layoutPicker?.destroy();
         for (const t of [...this.tooltips, ...this.panelTooltips, ...this.actionTooltips]) t.destroy();
         this.el.remove();
@@ -808,6 +831,7 @@ export class Topbar {
         if (this.layoutButton) this.renderLayoutButton(this.layoutButton.ownerDocument);
         this.tfMenu.setItems(this.tfItems());
         this.styleMenu.setItems(this.styleItems());
+        this.exportMenu?.setItems(this.exportItems());
         this.layoutPicker?.relabel();
         this.renderActions();
     }
@@ -859,6 +883,14 @@ export class Topbar {
             separatorBefore: i === BUILTIN_PRICE_STYLES.length,
             ...(this.unavailableStyles.has(id) ? { disabled: true, title: this.t(PRICE_STYLE_UNAVAILABLE) } : {}),
         }));
+    }
+
+    private exportItems(): MenuItemDescriptor[] {
+        return [
+            { id: 'csv', label: this.t(TEXT.exportCsv) },
+            { id: 'csv-unix', label: this.t(TEXT.exportCsvUnix) },
+            { id: 'json', label: this.t(TEXT.exportJson) },
+        ];
     }
 }
 

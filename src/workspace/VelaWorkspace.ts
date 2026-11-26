@@ -26,6 +26,7 @@ import type { LocaleChangedEvent, LocalizationOptions, MessageArgs, MessageLike,
 import { msg } from '../core/i18n/message';
 import { eventTimeText, sliceGraphemes, textOf } from '../core/i18n/text';
 import { Topbar, priceStyleLabel, priceStyleIcon } from '../widget/topbar';
+import { BarReplayBar } from '../widget/bar-replay';
 import { Bottombar, RANGE_PRESETS } from '../widget/bottombar';
 import { SecondClock } from '../core/util/wall-clock';
 import { PineEditor } from '../widget/pine-editor';
@@ -86,6 +87,7 @@ import {
 } from './layouts';
 import { SplitterLayer, evenTracks } from './splitters';
 import { compositeLayoutScreenshot, tilesFromCellRects, triggerPngDownload, type LayoutShotTile } from './screenshot';
+import { exportChartToCsv, exportChartToJson, triggerFileDownload } from '../widget/export-data';
 import { injectChromeStyles } from '../ui/chromeStyles';
 import { css } from '@luxalgo/vela-ui/css';
 import { t } from '@luxalgo/vela-ui/t';
@@ -295,6 +297,8 @@ const TEXT = {
     alertRow: msg('workspace.alerts.row', '{source} · {time} · {title}: {message}'),
     alertDrawerTitle: msg('workspace.alerts.drawerTitle', '{source} · {title}'),
     noAlerts: msg('workspace.alerts.none', 'No alerts yet'),
+    exportNoData: msg('workspace.export.noData', 'No chart data to export'),
+    exportSuccess: msg('workspace.export.success', 'Exported {symbol} ({format})'),
     screenshot: msg('workspace.keys.screenshot', 'Download a screenshot of the layout'),
     fullscreen: msg('workspace.keys.fullscreen', 'Toggle full screen'),
     fullscreenHint: msg('workspace.fullscreen.hint', 'Press Esc to exit full screen'),
@@ -422,6 +426,7 @@ export class VelaWorkspace {
 
     // ── shared chrome ──
     private readonly topbar: Topbar;
+    private readonly barReplay: BarReplayBar;
     private readonly bottombar: Bottombar | null;
     private pineEditor: PineEditor | null = null;
     private pineEditorStrip: DockedStrip | null = null;
@@ -729,8 +734,10 @@ export class VelaWorkspace {
             composition: opts.topbar,
             onSymbolClick: () => this.symbolPicker.open(),
             ...(picker ? { onIndicatorsClick: () => picker.open() } : {}),
+            onReplayClick: () => this.barReplay.toggle(),
             onUndoClick: () => this.active.history.undo(),
             onRedoClick: () => this.active.history.redo(),
+            onExportClick: (format) => this.downloadChartData(format),
             onScreenshotClick: () => this.downloadScreenshot(),
             onFullscreenClick: () => this.toggleFullscreen(),
             onAlertsClick: (anchor) => this.openAlertsMenu(anchor),
@@ -763,6 +770,16 @@ export class VelaWorkspace {
             },
             getContext: () => this.context(),
         });
+
+        this.barReplay = new BarReplayBar(
+            this.root,
+            {
+                replay: this.replay,
+                cells: () => this.cells().map((cell) => ({ id: cell.id, chart: cell.chart, host: cell.host })),
+                i18n: this.localeState,
+            },
+            (active) => this.topbar.setReplayActive(active),
+        );
 
         // ── main row: the shared drawing toolbar + the grid + the docked side panels ──
         const main = doc.createElement('div');
@@ -1077,6 +1094,47 @@ export class VelaWorkspace {
         const url = this.compositeLayoutShot(cells);
         if (!url) return;
         triggerPngDownload(this.root.ownerDocument, url, 'vela-layout.png');
+    }
+
+    /**
+     * Download the active chart's price bars and indicator series data as CSV or JSON.
+     */
+    downloadChartData(format: 'csv' | 'csv-unix' | 'json' = 'csv'): void {
+        const cell = this.active;
+        if (!cell) return;
+        const payload = cell.chart.exportData();
+        if (!payload || payload.bars.length === 0) {
+            this.toast(textOf(this.localeState, TEXT.exportNoData), 'error');
+            return;
+        }
+        const ticker = parseSymbol(cell.symbol).ticker.replace(/[^a-zA-Z0-9_-]/g, '_') || 'chart';
+        const tf = cell.timeframe || 'data';
+        const dateStr = new Date().toISOString().slice(0, 10);
+
+        let content: string;
+        let filename: string;
+        let mime: string;
+
+        if (format === 'json') {
+            content = exportChartToJson(payload, { symbol: cell.symbol, timeframe: cell.timeframe });
+            filename = `${ticker}_${tf}_${dateStr}.json`;
+            mime = 'application/json';
+        } else {
+            const timeFormat = format === 'csv-unix' ? 'unix' : 'iso';
+            content = exportChartToCsv(payload, { timeFormat });
+            filename = `${ticker}_${tf}_${dateStr}.csv`;
+            mime = 'text/csv';
+        }
+
+        triggerFileDownload(this.root.ownerDocument, content, filename, mime);
+        this.toast(textOf(this.localeState, TEXT.exportSuccess, { symbol: ticker, format: format === 'json' ? 'JSON' : 'CSV' }), 'success');
+    }
+
+    /**
+     * Programmatic alias to download the active chart's data as CSV or JSON.
+     */
+    exportData(format?: 'csv' | 'csv-unix' | 'json'): void {
+        this.downloadChartData(format);
     }
 
     /** Live cells the screenshot should include — a maximize takes its siblings out. */
@@ -1754,6 +1812,7 @@ export class VelaWorkspace {
         if (this.destroyed) return;
         this.flushPendingState(); // the user's last edit, before anything is torn down
         this.destroyed = true;
+        this.barReplay.destroy();
         this.replay.destroy();
         if (this.persistKey !== null && typeof window !== 'undefined') window.removeEventListener('beforeunload', this.onUnload);
         this.resizeObserver?.disconnect();
