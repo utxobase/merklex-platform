@@ -54,6 +54,8 @@ describe('IndicatorPicker command palette UI', () => {
         expect(host.querySelector('.vela-ip-slotpill')!.textContent).toBe('0 active');
         expect(host.querySelectorAll('.vela-ip-tabs [data-slot="tabs-trigger"]')).toHaveLength(4);
         expect(host.querySelector('.vela-ip-detail')!.textContent).toContain('Information');
+        expect(host.querySelector('.vela-ip-detail')!.textContent).toContain('Merkle');
+        expect(host.querySelector('.vela-ip-detail')!.textContent).not.toContain('Vela');
 
         // Starring via row star button favorites without calling onAdd
         expect(host.querySelectorAll<HTMLButtonElement>('.vela-ip-row[data-library] .vela-ip-star')).toHaveLength(2);

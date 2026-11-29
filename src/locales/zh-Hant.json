@@ -2,7 +2,7 @@
     "chart.a11y.barSummary": "開盤價 {open}，最高價 {high}，最低價 {low}，收盤價 {close}",
     "chart.a11y.keyboardHelp": "互動式價格圖表。按左/右方向鍵在K棒之間移動，Shift+方向鍵平移，加號/減號縮放，Home/End 跳至最前或最後，0 重設。",
     "chart.a11y.valueSummary": "{name} {value}",
-    "chart.attribution": "圖表由 Vela 提供",
+    "chart.attribution": "圖表由 Merkle 提供",
     "chart.axisButtons.auto": "自動（將資料縮放至符合畫面）",
     "chart.axisButtons.autoLetter": "A",
     "chart.axisButtons.log": "對數座標",

@@ -2,7 +2,7 @@
     "chart.a11y.barSummary": "الافتتاح {open}، الأعلى {high}، الأدنى {low}، الإغلاق {close}",
     "chart.a11y.keyboardHelp": "رسم بياني تفاعلي للأسعار. يمكنك التنقل بين الشموع بالسهمين الأيسر والأيمن، والتمرير بالضغط على Shift مع الأسهم، والتكبير والتصغير بمفتاحي الزائد والناقص، والانتقال إلى البداية أو النهاية بمفتاح Home أو End، وإعادة الضبط بالرقم 0.",
     "chart.a11y.valueSummary": "{name} {value}",
-    "chart.attribution": "رسوم بيانية من Vela",
+    "chart.attribution": "رسوم بيانية من Merkle",
     "chart.axisButtons.auto": "تلقائي (ملاءمة البيانات للشاشة)",
     "chart.axisButtons.autoLetter": "A",
     "chart.axisButtons.log": "مقياس لوغاريتمي",

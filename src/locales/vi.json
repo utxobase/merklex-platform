@@ -2,7 +2,7 @@
     "chart.a11y.barSummary": "Giá mở cửa {open}, giá cao nhất {high}, giá thấp nhất {low}, giá đóng cửa {close}",
     "chart.a11y.keyboardHelp": "Biểu đồ giá tương tác. Dùng phím mũi tên trái/phải để di chuyển giữa các nến, Shift+mũi tên để cuộn, cộng/trừ để thu phóng, Home/End để nhảy đến đầu/cuối, 0 để đặt lại.",
     "chart.a11y.valueSummary": "{name} {value}",
-    "chart.attribution": "Biểu đồ do Vela cung cấp",
+    "chart.attribution": "Biểu đồ do Merkle cung cấp",
     "chart.axisButtons.auto": "Tự động (khớp dữ liệu vào màn hình)",
     "chart.axisButtons.autoLetter": "A",
     "chart.axisButtons.log": "Thang logarit",

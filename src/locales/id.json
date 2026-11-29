@@ -2,7 +2,7 @@
     "chart.a11y.barSummary": "Pembukaan {open}, tertinggi {high}, terendah {low}, penutupan {close}",
     "chart.a11y.keyboardHelp": "Grafik harga interaktif. Gunakan panah Kiri/Kanan untuk berpindah antarbar, Shift+Panah untuk menggeser, plus/minus untuk memperbesar atau memperkecil, Home/End untuk melompat, dan 0 untuk mengatur ulang.",
     "chart.a11y.valueSummary": "{name} {value}",
-    "chart.attribution": "Grafik oleh Vela",
+    "chart.attribution": "Grafik oleh Merkle",
     "chart.axisButtons.auto": "Otomatis (sesuaikan dengan layar)",
     "chart.axisButtons.autoLetter": "A",
     "chart.axisButtons.log": "Skala logaritmik",

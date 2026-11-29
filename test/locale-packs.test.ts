@@ -41,7 +41,7 @@ const byLanguage = packs.map((p) => [p.language, p] as const);
 const ENGLISH = english as Record<string, string>;
 
 /** Names written the same in every language. */
-const PRODUCT_NAMES = ['LuxAlgo', 'Vela', 'Quant', 'PineTS', 'Pine Script®'];
+const PRODUCT_NAMES = ['LuxAlgo', 'Merkle', 'Quant', 'PineTS', 'Pine Script®'];
 
 type Nodes = ReturnType<typeof parseMessage>;
 

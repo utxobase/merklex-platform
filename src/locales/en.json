@@ -2530,7 +2530,7 @@
     "widget.indicatorPicker.infoStatus": "Status",
     "widget.indicatorPicker.langPine": "PineScript",
     "widget.indicatorPicker.langTs": "TypeScript",
-    "widget.indicatorPicker.langVela": "Vela",
+    "widget.indicatorPicker.langVela": "Merkle",
     "widget.indicatorPicker.myScripts": "My scripts",
     "widget.indicatorPicker.noMatch": "No indicators match.",
     "widget.indicatorPicker.onChart": "On chart · {count}",

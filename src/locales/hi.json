@@ -2,7 +2,7 @@
     "chart.a11y.barSummary": "ओपन {open}, हाई {high}, लो {low}, क्लोज़ {close}",
     "chart.a11y.keyboardHelp": "इंटरैक्टिव प्राइस चार्ट। बार के बीच जाने के लिए बाएं/दाएं ऐरो, पैन करने के लिए Shift+ऐरो, ज़ूम करने के लिए प्लस/माइनस, शुरुआत या अंत पर जाने के लिए Home/End और रीसेट करने के लिए 0 का इस्तेमाल करें।",
     "chart.a11y.valueSummary": "{name} {value}",
-    "chart.attribution": "Vela द्वारा चार्टिंग",
+    "chart.attribution": "Merkle द्वारा चार्टिंग",
     "chart.axisButtons.auto": "ऑटो (डेटा को स्क्रीन में फ़िट करता है)",
     "chart.axisButtons.autoLetter": "A",
     "chart.axisButtons.log": "लॉगरिदमिक स्केल",

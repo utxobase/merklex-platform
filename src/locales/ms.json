@@ -2,7 +2,7 @@
     "chart.a11y.barSummary": "Buka {open}, Tinggi {high}, Rendah {low}, Tutup {close}",
     "chart.a11y.keyboardHelp": "Carta harga interaktif. Gunakan anak panah Kiri/Kanan untuk bergerak antara bar, Shift+Anak panah untuk menggerakkan carta, tambah/tolak untuk zum, Home/End untuk melompat, 0 untuk set semula.",
     "chart.a11y.valueSummary": "{name} {value}",
-    "chart.attribution": "Carta oleh Vela",
+    "chart.attribution": "Carta oleh Merkle",
     "chart.axisButtons.auto": "Auto (muatkan data pada skrin)",
     "chart.axisButtons.autoLetter": "A",
     "chart.axisButtons.log": "Skala logaritma",

@@ -2,7 +2,7 @@
     "chart.a11y.barSummary": "Apertura {open}, massimo {high}, minimo {low}, chiusura {close}",
     "chart.a11y.keyboardHelp": "Grafico dei prezzi interattivo. Usa le frecce sinistra/destra per spostarti tra le barre, Maiusc+freccia per scorrere, più/meno per lo zoom, Home/Fine per saltare, 0 per reimpostare.",
     "chart.a11y.valueSummary": "{name} {value}",
-    "chart.attribution": "Grafici di Vela",
+    "chart.attribution": "Grafici di Merkle",
     "chart.axisButtons.auto": "Auto (adatta i dati allo schermo)",
     "chart.axisButtons.autoLetter": "A",
     "chart.axisButtons.log": "Scala logaritmica",

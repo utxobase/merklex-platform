@@ -2,7 +2,7 @@
     "chart.a11y.barSummary": "Eröffnung {open}, Hoch {high}, Tief {low}, Schluss {close}",
     "chart.a11y.keyboardHelp": "Interaktiver Kurschart. Mit den Pfeiltasten links/rechts wechselst du zwischen den Kerzen, mit Umschalt+Pfeiltaste verschiebst du den Chart, mit Plus/Minus zoomst du, mit Pos1/Ende springst du an den Anfang oder das Ende, mit 0 setzt du die Ansicht zurück.",
     "chart.a11y.valueSummary": "{name} {value}",
-    "chart.attribution": "Charts von Vela",
+    "chart.attribution": "Charts von Merkle",
     "chart.axisButtons.auto": "Auto (Daten an Bildschirm anpassen)",
     "chart.axisButtons.autoLetter": "A",
     "chart.axisButtons.log": "Logarithmische Skala",

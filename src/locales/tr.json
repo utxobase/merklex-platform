@@ -2,7 +2,7 @@
     "chart.a11y.barSummary": "Açılış {open}, En yüksek {high}, En düşük {low}, Kapanış {close}",
     "chart.a11y.keyboardHelp": "Etkileşimli fiyat grafiği. Mumlar arasında gezinmek için Sol/Sağ ok tuşlarını, kaydırmak için Shift+Ok tuşlarını, yakınlaştırıp uzaklaştırmak için artı/eksi tuşlarını, başa veya sona atlamak için Home/End tuşlarını, sıfırlamak için 0 tuşunu kullanın.",
     "chart.a11y.valueSummary": "{name} {value}",
-    "chart.attribution": "Grafik altyapısı: Vela",
+    "chart.attribution": "Grafik altyapısı: Merkle",
     "chart.axisButtons.auto": "Otomatik (veriyi ekrana sığdırır)",
     "chart.axisButtons.autoLetter": "A",
     "chart.axisButtons.log": "Logaritmik ölçek",

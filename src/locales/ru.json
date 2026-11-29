@@ -2,7 +2,7 @@
     "chart.a11y.barSummary": "Открытие {open}, максимум {high}, минимум {low}, закрытие {close}",
     "chart.a11y.keyboardHelp": "Интерактивный ценовой график. Стрелки влево/вправо — переход между барами, Shift+стрелка — прокрутка, плюс/минус — масштаб, Home/End — переход в начало или конец, 0 — сброс.",
     "chart.a11y.valueSummary": "{name} {value}",
-    "chart.attribution": "Графики от Vela",
+    "chart.attribution": "Графики от Merkle",
     "chart.axisButtons.auto": "Авто (вписать данные в экран)",
     "chart.axisButtons.autoLetter": "А",
     "chart.axisButtons.log": "Логарифмическая шкала",

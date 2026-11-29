@@ -2,7 +2,7 @@
     "chart.a11y.barSummary": "ราคาเปิด {open} ราคาสูงสุด {high} ราคาต่ำสุด {low} ราคาปิด {close}",
     "chart.a11y.keyboardHelp": "กราฟราคาแบบโต้ตอบ ใช้ปุ่มลูกศรซ้าย/ขวาเพื่อเลื่อนทีละแท่ง Shift+ลูกศรเพื่อเลื่อนกราฟ ปุ่มบวก/ลบเพื่อซูม Home/End เพื่อข้ามไปต้นหรือท้าย และ 0 เพื่อรีเซ็ต",
     "chart.a11y.valueSummary": "{name} {value}",
-    "chart.attribution": "กราฟโดย Vela",
+    "chart.attribution": "กราฟโดย Merkle",
     "chart.axisButtons.auto": "อัตโนมัติ (ปรับข้อมูลให้พอดีกับหน้าจอ)",
     "chart.axisButtons.autoLetter": "A",
     "chart.axisButtons.log": "สเกลลอการิทึม",

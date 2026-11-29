@@ -4,62 +4,106 @@
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>Merklex</title>
+        <link
+            rel="icon"
+            type="image/svg+xml"
+            href="data:image/svg+xml;base64,PHN2ZyB2aWV3Qm94PSIwIDAgMTAwIDEwMCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cmVjdCB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgcng9IjIyIiBmaWxsPSIjMTUxNjE5Ii8+PHJlY3QgeD0iMiIgeT0iMiIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjAiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2VhNTgwYyIgc3Ryb2tlLW9wYWNpdHk9IjAuNTUiIHN0cm9rZS13aWR0aD0iNCIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDEyIDEzKSBzY2FsZSgwLjc2KSIgY29sb3I9IiNmMGYzZmEiPjxwYXRoIGZpbGw9ImN1cnJlbnRDb2xvciIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNNy4xIDE0LjhMOC44IDE4LjVMMTAuOCAyMS43TDEzLjIgMjQuNEwxNi40IDI3LjJMMjAuMSAyOS41TDIzLjQgMzAuOUwyNy41IDMxLjlMMzEuMSAzMi4zTDMyLjAgMzMuMUwzMi45IDM1LjRMMzIuOSAzNi44TDMyLjQgMzguM0wyOS45IDQxLjVMMjYuNyA0NC4zTDIzLjcgNDYuMEwxOS43IDQ3LjNMMTUuOCA0Ny44TDEzLjAgNDcuN0wxMS40IDQ3LjNMMTEuNSA0NC45TDEyLjMgNDMuMUwxMy42IDQxLjNMMTUuNSA0MC4wTDE3LjggMzkuM0wxOS40IDM5LjNMMjMuNCA0MC40TDI1LjYgNDAuNkwyMS40IDM4LjdMMTguMCAzNi43TDE0LjcgMzMuOUwxMS45IDMwLjZMOS44IDI3LjNMOC4xIDIzLjJMNy4xIDE4LjNaIE05My4wIDE0LjhMOTMuMCAxOC4xTDkyLjAgMjMuMEw5MC4zIDI3LjFMODguMiAzMC42TDg1LjcgMzMuNkw4Mi4xIDM2LjdMNzguNiAzOC44TDc0LjUgNDAuNEw3NC44IDQwLjdMNzYuNSA0MC41TDgxLjMgMzkuMkw4NC42IDQwLjBMODYuNSA0MS4zTDg3LjkgNDMuM0w4OC42IDQ1LjRMODguNiA0Ny4zTDg1LjIgNDcuOEw4MC40IDQ3LjNMNzcuMCA0Ni4zTDczLjggNDQuNkw3MC4yIDQxLjZMNjcuNSAzOC4xTDY3LjEgMzYuOUw2Ny4xIDM1LjVMNjcuOCAzMy41TDY4LjkgMzIuM0w3NC4zIDMxLjZMNzguNCAzMC4yTDgzLjggMjcuMUw4Ni45IDI0LjRMODkuMCAyMS45TDkxLjMgMTguM1ogTTM3LjQgMzEuOEw0My4wIDMyLjhMNTAuMSAzNS4xTDU3LjIgMzIuN0w2Mi43IDMxLjhMNTYuMSAzNS41TDUwLjEgNDAuNUw0My44IDM1LjRaIE0yOS4wIDQ1LjZMMzEuNCA1MC40TDM0LjIgNTQuM0wzNy4yIDU3LjJMNDEuOCA2MC4zTDQxLjkgNjQuOUw0MS42IDY4LjZMMzkuNyA3Ni4zTDQxLjAgNzcuOUw0My41IDgwLjJMNDcuMCA4Mi40TDQ5LjQgODMuMkw0OS42IDgzLjdMNDcuMyA4NC43TDQ1LjYgODUuMUw0My4xIDg1LjJMNDEuMSA4NC44TDM3LjggODMuMEwzNS4yIDgwLjFMMzQuNSA3OC4yTDM2LjEgNzUuNUwzNy4xIDcyLjRMMzcuNCA2OS43TDM3LjEgNjYuMUwzNi4xIDYyLjhMMzQuMCA1OS41TDMxLjYgNTcuMUwyNy45IDU0LjlMMjcuNiA1Mi45TDI3LjcgNDkuN0wyOC40IDQ2LjlaIE03MS4wIDQ1LjZMNzEuOCA0Ny4zTDcyLjQgNTAuNEw3Mi4xIDU0LjhMNjguOCA1Ni44TDY2LjEgNTkuNEw2NC4wIDYyLjdMNjIuOSA2Ni4xTDYyLjYgNjkuOUw2My4wIDcyLjZMNjQuMCA3NS43TDY1LjYgNzguM0w2NS4yIDc5LjRMNjQuMiA4MS4wTDYyLjYgODIuN0w2MS4yIDgzLjhMNTkuMiA4NC43TDU2LjYgODUuMkw1NC4yIDg1LjFMNTAuNiA4My44TDUwLjYgODMuMkw1My44IDgyLjBMNTYuNiA4MC4yTDU5LjEgNzcuOUw2MC40IDc2LjFMNTguNSA2OC43TDU4LjEgNjQuNEw1OC4yIDYwLjNMNjIuMiA1Ny42TDY2LjAgNTQuMkw2OC43IDUwLjRaIi8+PC9nPjwvc3ZnPg=="
+        />
         <style>
             html,
             body {
                 margin: 0;
                 height: 100%;
-                background: #131722;
+                background:
+                    radial-gradient(640px 320px at 50% 24%, rgba(234, 88, 12, 0.11), transparent 70%),
+                    #151619;
                 color: #d1d4dc;
-                font-family: -apple-system, system-ui, sans-serif;
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
                 display: flex;
                 align-items: center;
                 justify-content: center;
             }
             main {
                 text-align: center;
+                padding: 28px 24px;
+                max-width: 560px;
+            }
+            .brand {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                gap: 14px;
+                margin-bottom: 12px;
+            }
+            .brand-mark {
+                width: 46px;
+                height: 46px;
+                border-radius: 13px;
+                background: linear-gradient(180deg, #212328 0%, #191a1e 100%);
+                border: 1px solid rgba(234, 88, 12, 0.42);
+                box-shadow:
+                    0 8px 24px rgba(0, 0, 0, 0.45),
+                    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                color: #f0f3fa;
+                flex: none;
+            }
+            .brand-mark svg {
+                width: 28px;
+                height: 28px;
+                display: block;
             }
             h1 {
-                font-size: 22px;
+                font-size: 26px;
                 font-weight: 600;
+                letter-spacing: -0.02em;
                 color: #f0f3fa;
-                margin: 0 0 6px;
+                margin: 0;
             }
             p {
                 margin: 0 0 28px;
                 color: #868a96;
                 font-size: 13px;
+                line-height: 1.5;
             }
             nav {
                 display: flex;
                 gap: 16px;
                 justify-content: center;
+                flex-wrap: wrap;
             }
             a.card {
                 display: block;
-                width: 220px;
-                padding: 22px 18px;
+                width: 232px;
+                padding: 22px 20px;
                 border: 1px solid #2a2b30;
                 border-radius: 16px;
-                background: #1c1d20;
+                background: linear-gradient(180deg, #1f2025 0%, #1a1b1f 100%);
                 color: inherit;
                 text-decoration: none;
+                text-align: left;
                 transition:
                     border-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
                     transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
-                    box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1);
+                    box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1),
+                    background 200ms cubic-bezier(0.22, 1, 0.36, 1);
                 animation: card-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
             }
             a.card:nth-child(2) {
                 animation-delay: 60ms;
             }
             a.card:hover {
-                border-color: #2962ff;
+                border-color: rgba(234, 88, 12, 0.72);
+                background: linear-gradient(180deg, #24262c 0%, #1c1d22 100%);
                 transform: translateY(-4px);
-                box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+                box-shadow:
+                    0 14px 32px rgba(0, 0, 0, 0.48),
+                    0 0 0 1px rgba(234, 88, 12, 0.16);
             }
             a.card:active {
-                transform: translateY(-1px) scale(0.98);
+                transform: translateY(-1px) scale(0.985);
             }
             @keyframes card-in {
                 from {
@@ -71,30 +115,65 @@
                     transform: translateY(0) scale(1);
                 }
             }
+            .card-head {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                margin-bottom: 8px;
+            }
             a.card b {
                 display: block;
                 font-size: 15px;
+                font-weight: 600;
                 color: #f0f3fa;
-                margin-bottom: 6px;
+            }
+            .card-arrow {
+                color: #5f6573;
+                font-size: 14px;
+                transition: color 200ms ease, transform 200ms ease;
+            }
+            a.card:hover .card-arrow {
+                color: #fb923c;
+                transform: translateX(2px);
             }
             a.card span {
+                display: block;
                 font-size: 12px;
                 color: #868a96;
-                line-height: 1.5;
+                line-height: 1.55;
+            }
+            code {
+                font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+                font-size: 11px;
+                color: #d1d4dc;
+                background: rgba(255, 255, 255, 0.05);
+                padding: 1px 5px;
+                border-radius: 4px;
             }
         </style>
     </head>
     <body>
         <main>
-            <h1>Merklex playground</h1>
+            <div class="brand">
+                <span class="brand-mark" aria-hidden="true">
+                    <svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg"><path fill="currentColor" fill-rule="evenodd" d="M7.1 14.8L8.8 18.5L10.8 21.7L13.2 24.4L16.4 27.2L20.1 29.5L23.4 30.9L27.5 31.9L31.1 32.3L32.0 33.1L32.9 35.4L32.9 36.8L32.4 38.3L29.9 41.5L26.7 44.3L23.7 46.0L19.7 47.3L15.8 47.8L13.0 47.7L11.4 47.3L11.5 44.9L12.3 43.1L13.6 41.3L15.5 40.0L17.8 39.3L19.4 39.3L23.4 40.4L25.6 40.6L21.4 38.7L18.0 36.7L14.7 33.9L11.9 30.6L9.8 27.3L8.1 23.2L7.1 18.3Z M93.0 14.8L93.0 18.1L92.0 23.0L90.3 27.1L88.2 30.6L85.7 33.6L82.1 36.7L78.6 38.8L74.5 40.4L74.8 40.7L76.5 40.5L81.3 39.2L84.6 40.0L86.5 41.3L87.9 43.3L88.6 45.4L88.6 47.3L85.2 47.8L80.4 47.3L77.0 46.3L73.8 44.6L70.2 41.6L67.5 38.1L67.1 36.9L67.1 35.5L67.8 33.5L68.9 32.3L74.3 31.6L78.4 30.2L83.8 27.1L86.9 24.4L89.0 21.9L91.3 18.3Z M37.4 31.8L43.0 32.8L50.1 35.1L57.2 32.7L62.7 31.8L56.1 35.5L50.1 40.5L43.8 35.4Z M29.0 45.6L31.4 50.4L34.2 54.3L37.2 57.2L41.8 60.3L41.9 64.9L41.6 68.6L39.7 76.3L41.0 77.9L43.5 80.2L47.0 82.4L49.4 83.2L49.6 83.7L47.3 84.7L45.6 85.1L43.1 85.2L41.1 84.8L37.8 83.0L35.2 80.1L34.5 78.2L36.1 75.5L37.1 72.4L37.4 69.7L37.1 66.1L36.1 62.8L34.0 59.5L31.6 57.1L27.9 54.9L27.6 52.9L27.7 49.7L28.4 46.9Z M71.0 45.6L71.8 47.3L72.4 50.4L72.1 54.8L68.8 56.8L66.1 59.4L64.0 62.7L62.9 66.1L62.6 69.9L63.0 72.6L64.0 75.7L65.6 78.3L65.2 79.4L64.2 81.0L62.6 82.7L61.2 83.8L59.2 84.7L56.6 85.2L54.2 85.1L50.6 83.8L50.6 83.2L53.8 82.0L56.6 80.2L59.1 77.9L60.4 76.1L58.5 68.7L58.1 64.4L58.2 60.3L62.2 57.6L66.0 54.2L68.7 50.4Z"/></svg>
+                </span>
+                <h1>Merklex playground</h1>
+            </div>
             <p>Pick a surface to exercise — both serve straight from <code>src/</code> with hot reload.</p>
             <nav>
                 <a class="card" href="./widget.html">
-                    <b>Single chart</b>
-                    <span>VelaWorkspace with <code>layout: false</code>: topbar, pickers, status line, bottom bar.</span>
+                    <div class="card-head">
+                        <b>Single chart</b>
+                        <span class="card-arrow" aria-hidden="true">→</span>
+                    </div>
+                    <span>MerkleWorkspace with <code>layout: false</code>: topbar, pickers, status line, bottom bar.</span>
                 </a>
                 <a class="card" href="./workspace.html">
-                    <b>VelaWorkspace</b>
+                    <div class="card-head">
+                        <b>MerkleWorkspace</b>
+                        <span class="card-arrow" aria-hidden="true">→</span>
+                    </div>
                     <span>The multi-chart grid: layouts, active cell, shared chrome.</span>
                 </a>
             </nav>

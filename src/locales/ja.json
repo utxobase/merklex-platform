@@ -2,7 +2,7 @@
     "chart.a11y.barSummary": "始値{open}、高値{high}、安値{low}、終値{close}",
     "chart.a11y.keyboardHelp": "インタラクティブな価格チャートです。左右の矢印キーで足を1本ずつ移動、Shift+矢印キーでスクロール、プラス/マイナスキーでズーム、Home/Endキーで先頭・末尾へ移動、0キーでリセットします。",
     "chart.a11y.valueSummary": "{name} {value}",
-    "chart.attribution": "チャート提供：Vela",
+    "chart.attribution": "チャート提供：Merkle",
     "chart.axisButtons.auto": "自動（データを画面に合わせる）",
     "chart.axisButtons.autoLetter": "A",
     "chart.axisButtons.log": "対数スケール",

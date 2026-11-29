@@ -2,7 +2,7 @@
     "chart.a11y.barSummary": "פתיחה {open}, גבוה {high}, נמוך {low}, סגירה {close}",
     "chart.a11y.keyboardHelp": "גרף מחירים אינטראקטיבי. אפשר לעבור בין הנרות עם מקשי החיצים שמאלה וימינה, לגלול עם Shift+חץ, לשנות זום עם פלוס ומינוס, לקפוץ עם Home ו-End ולאפס עם 0.",
     "chart.a11y.valueSummary": "{name} {value}",
-    "chart.attribution": "גרפים מבית Vela",
+    "chart.attribution": "גרפים מבית Merkle",
     "chart.axisButtons.auto": "אוטומטי (התאמת הנתונים למסך)",
     "chart.axisButtons.autoLetter": "A",
     "chart.axisButtons.log": "סולם לוגריתמי",

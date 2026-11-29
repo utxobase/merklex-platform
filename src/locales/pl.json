@@ -2,7 +2,7 @@
     "chart.a11y.barSummary": "Otwarcie {open}, maksimum {high}, minimum {low}, zamknięcie {close}",
     "chart.a11y.keyboardHelp": "Interaktywny wykres cenowy. Strzałkami w lewo i w prawo przechodzisz między świecami, Shift+strzałką przesuwasz wykres, plusem i minusem zmieniasz powiększenie, klawiszami Home i End przeskakujesz na początek lub koniec, a 0 resetuje widok.",
     "chart.a11y.valueSummary": "{name} {value}",
-    "chart.attribution": "Wykresy: Vela",
+    "chart.attribution": "Wykresy: Merkle",
     "chart.axisButtons.auto": "Auto (dopasowanie danych do ekranu)",
     "chart.axisButtons.autoLetter": "A",
     "chart.axisButtons.log": "Skala logarytmiczna",

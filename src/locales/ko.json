@@ -2,7 +2,7 @@
     "chart.a11y.barSummary": "시가 {open}, 고가 {high}, 저가 {low}, 종가 {close}",
     "chart.a11y.keyboardHelp": "대화형 가격 차트예요. 왼쪽/오른쪽 화살표 키로 봉 사이를 이동하고, Shift+화살표 키로 차트를 이동하며, 플러스/마이너스 키로 확대·축소하고, Home/End 키로 처음이나 끝으로 이동하며, 0 키로 초기화하세요.",
     "chart.a11y.valueSummary": "{name} {value}",
-    "chart.attribution": "차트 제공: Vela",
+    "chart.attribution": "차트 제공: Merkle",
     "chart.axisButtons.auto": "자동 (데이터를 화면에 맞춤)",
     "chart.axisButtons.autoLetter": "A",
     "chart.axisButtons.log": "로그 스케일",

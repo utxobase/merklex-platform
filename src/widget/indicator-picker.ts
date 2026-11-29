@@ -95,7 +95,7 @@ const TEXT = {
     infoStatus: msg('widget.indicatorPicker.infoStatus', 'Status'),
     statusActive: msg('widget.indicatorPicker.statusActive', 'Added'),
     statusReady: msg('widget.indicatorPicker.statusReady', 'Available'),
-    langVela: msg('widget.indicatorPicker.langVela', 'Vela'),
+    langVela: msg('widget.indicatorPicker.langVela', 'Merkle'),
     langPine: msg('widget.indicatorPicker.langPine', 'PineScript'),
     langTs: msg('widget.indicatorPicker.langTs', 'TypeScript'),
     favToggle: msg('widget.indicatorPicker.favToggle', 'Toggle favorite'),
