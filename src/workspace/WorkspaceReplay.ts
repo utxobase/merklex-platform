@@ -62,6 +62,8 @@ export class WorkspaceReplay {
     private timer: ReturnType<typeof setTimeout> | null = null;
     /** Cells whose replay a symbol switch ended — restarted at the shared time once their bars land. */
     private readonly rejoining = new Set<string>();
+    /** Cells currently carrying an active replay across a timeframe/session reload. */
+    private readonly carryingCells = new Set<string>();
     /** Cells whose latest load already emitted `market:changed` (distinguishes failed carry end from symbol-switch end). */
     private readonly settledMarket = new Set<string>();
     private readonly cellSubs = new Map<string, () => void>();
@@ -150,9 +152,10 @@ export class WorkspaceReplay {
     }
 
     pause(): this {
-        const anyPlaying = this.playing || this.host.cells().some((c) => c.chart.replay.state.playing);
+        const anyPlaying = this.playing || this.timer != null || this.host.cells().some((c) => c.chart.replay.state.playing);
         if (!anyPlaying) return this;
         this.playing = false;
+        this.clearTimer();
         this.syncPlayback();
         this.bus.emit('replay:pause', undefined);
         return this;
@@ -299,6 +302,7 @@ export class WorkspaceReplay {
         this.playing = false;
         this.clearTimer();
         this.rejoining.clear();
+        this.carryingCells.clear();
         this.stopping = true;
         try {
             for (const c of this.host.cells()) c.chart.replay.stop(); // also cancels a start still loading history
@@ -314,8 +318,10 @@ export class WorkspaceReplay {
         const offs = [
             chart.on('load:start', () => {
                 this.settledMarket.delete(id);
+                if (this.session) this.carryingCells.add(id);
             }),
             chart.on('replay:end', ({ reason }) => {
+                this.carryingCells.delete(id);
                 if (!this.session || this.stopping) return;
                 if (reason === 'market') {
                     if (this.settledMarket.delete(id)) {
@@ -328,19 +334,43 @@ export class WorkspaceReplay {
             }),
             chart.on('market:changed', () => {
                 this.settledMarket.add(id);
-                if (!this.session) return;
+                if (!this.session) {
+                    this.carryingCells.delete(id);
+                    return;
+                }
                 if (this.rejoining.delete(id)) {
+                    this.carryingCells.delete(id);
                     void this.startCell(cell, this.session.clock).then(() => this.syncPlayback());
                 } else if (chart === this.solo() && !chart.replay.state.active) {
+                    this.carryingCells.delete(id);
                     this.finish('market');
+                } else if (!chart.replay.state.active) {
+                    this.carryingCells.delete(id);
                 }
             }),
             chart.on('replay:start', (e) => {
+                const wasCarrying = this.carryingCells.delete(id);
                 if (!this.session || this.stepping) return;
                 if (this.solo() === chart) {
                     this.session.clock = barClose(e.cursorTime, chart.market.timeframe);
+                } else if (wasCarrying && barClose(e.cursorTime, chart.market.timeframe) < this.session.clock) {
+                    this.stepping = true;
+                    try {
+                        const tf = chart.market.timeframe;
+                        for (let n = 0; n < MAX_BARS_PER_STEP; n += 1) {
+                            const nextT = chart.replay.state.nextTime;
+                            if (nextT == null || barClose(nextT, tf) > this.session.clock) break;
+                            if (!chart.replay.step()) break;
+                        }
+                    } finally {
+                        this.stepping = false;
+                    }
+                    this.syncPlayback();
                 }
-                if (isActive()) this.bus.emit('replay:start', e);
+                if (isActive()) {
+                    const s = chart.replay.state;
+                    this.bus.emit('replay:start', { cursorTime: s.cursorTime ?? e.cursorTime, remaining: s.remaining });
+                }
             }),
             chart.on('replay:step', (e) => {
                 if (!this.session || this.stepping) return;
@@ -394,6 +424,7 @@ export class WorkspaceReplay {
         this.cellSubs.get(id)?.();
         this.cellSubs.delete(id);
         this.rejoining.delete(id);
+        this.carryingCells.delete(id);
         this.settledMarket.delete(id);
         this.syncPlayback();
     }

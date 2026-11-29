@@ -186,7 +186,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     private replayDepth: { bars: number | undefined } | null = null;
     /** A start is loading older history before it can cut; `seek` = a replay was running
      *  (and left silently to deepen), so abandoning the load must announce its end. */
-    private replayLoading: { seek: boolean } | null = null;
+    private replayLoading: { seek: boolean; pendingPlay?: boolean } | null = null;
     /** A replay carried over a timeframe/session switch, between the old series' silent end
      *  and the cut of the new one: still ACTIVE for the outside (`replayState`), resumed
      *  at `revealedEnd` once the new bars land, unless stopped (`cancelled`) meanwhile. */
@@ -610,6 +610,8 @@ private replayBackfillTarget: number | null = null;
         // Only a DEEP request is worth splitting, and only when a requested initial window
         // does not pin the frame (a chunked load would paint the wrong range, then jump).
         const deep = !market.data?.length && initialRange == null && requested > SINGLE_LOAD_BARS;
+        const carryTarget =
+            this.replayCarrying && !this.replayCarrying.cancelled ? this.replayCarrying.revealedEnd - this.barIntervalMs() : null;
         // PROGRESSIVE-CAPABLE source first: paint every snapshot it emits while it heals —
         // first candles in seconds on a cold symbol, depth growing behind them — and
         // complete when the final answer resolves. The pipeline returns at the FIRST paint
@@ -624,9 +626,19 @@ private replayBackfillTarget: number | null = null;
             const paint = (bars: OHLCV[], final: boolean): void => {
                 if (this.generation !== gen || (!final && bars.length === 0)) return;
                 if (!painted && !final && bars.length < Math.min(requested, FIRST_PAINT_BARS)) return; // hold the framing paint until it can carry the view
+                // While carrying a replay across a timeframe switch (e.g. 1D → 5m), hold the first
+                // paint until the snapshot actually reaches the replay cut point (or the full load ends)
+                // so today's future candles never flash on screen before the cut.
+                if (!painted && carryTarget !== null && !final && bars[0]!.time > carryTarget) return;
 
                 if (painted && this.replayQueue) {
                     this.mergeHistoryIntoReplay(bars); // a replay started before the history converged keeps its cut
+                    return;
+                }
+                if (carryTarget !== null && !this.replayQueue && (!this.replayCarrying || !this.replayCarrying.cancelled)) {
+                    this.rawBars = bars;
+                    painted = true;
+                    if (!final) this.historyState = 'backfill';
                     return;
                 }
                 const repaint = painted;
@@ -684,26 +696,47 @@ private replayBackfillTarget: number | null = null;
             // Paint the newest chunk, stream the rest in behind it. The first chunk is a full
             // CHUNK_BARS, not a token head: at this depth the round trips are what cost, so
             // each one carries as much as the source answers well.
-            const head = await this.feed.load({ ...market, bars: Math.min(requested, CHUNK_BARS) });
+            let head = await this.feed.load({ ...market, bars: Math.min(requested, CHUNK_BARS) });
             if (this.generation !== gen) return;
-            this.setBarSeries(head);
-            if (opts.firstLoad) this.activateBarLayers(); // bar-following layers ride the FIRST candles
-            if (head.length > 0 && requested > head.length) {
-                this.historyState = 'backfill';
-                void this.backfillHistory(gen, requested);
+            if (carryTarget !== null) {
+                while (head.length > 0 && head[0]!.time > carryTarget && head.length < requested) {
+                    const older = await this.feed.loadRange(market, { to: head[0]!.time, limit: CHUNK_BARS + 1 });
+                    if (this.generation !== gen) return;
+                    const oldest = head[0]!.time;
+                    const prefix = older.filter((b) => b.time < oldest);
+                    if (prefix.length === 0) break;
+                    head = [...prefix, ...head];
+                }
+                this.rawBars = head;
+                if (head.length === 0 || head.length >= requested || head[0]!.time > carryTarget) {
+                    this.completeHistory(head.length >= requested ? 'depth' : 'genesis');
+                } else {
+                    this.historyState = 'backfill';
+                    void this.backfillHistory(gen, requested);
+                }
             } else {
-                this.completeHistory('depth'); // the source had no more than one chunk of history
+                this.setBarSeries(head);
+                if (opts.firstLoad) this.activateBarLayers(); // bar-following layers ride the FIRST candles
+                if (head.length > 0 && requested > head.length) {
+                    this.historyState = 'backfill';
+                    void this.backfillHistory(gen, requested);
+                } else {
+                    this.completeHistory('depth'); // the source had no more than one chunk of history
+                }
             }
         } else if (deep) {
             // RANGELESS feed at depth: it cannot fetch a range, so chunking would re-download
             // the head every time — keep the two-fetch shape, a quick preview then everything.
-            const preview = await this.feed.load({ ...market, bars: PREVIEW_BARS });
-            if (this.generation !== gen) return;
-            this.setBarSeries(preview);
-            if (opts.firstLoad) this.activateBarLayers(); // bar-following layers follow the FIRST candles, not the deep fetch
+            if (carryTarget === null) {
+                const preview = await this.feed.load({ ...market, bars: PREVIEW_BARS });
+                if (this.generation !== gen) return;
+                this.setBarSeries(preview);
+                if (opts.firstLoad) this.activateBarLayers(); // bar-following layers follow the FIRST candles, not the deep fetch
+            }
             const full = await this.feed.load(market);
             if (this.generation !== gen) return;
-            this.setBarSeries(full, { preserveView: true });
+            if (carryTarget !== null) this.rawBars = full;
+            else this.setBarSeries(full, { preserveView: true });
             this.completeHistory('depth');
         } else {
             let bars = await this.feed.load(market);
@@ -725,7 +758,8 @@ private replayBackfillTarget: number | null = null;
                     }
                 }
             }
-            this.setBarSeries(bars);
+            if (carryTarget !== null) this.rawBars = bars;
+            else this.setBarSeries(bars);
             if (opts.firstLoad) this.activateBarLayers();
             this.completeHistory('depth');
         }
@@ -937,7 +971,7 @@ private replayBackfillTarget: number | null = null;
                 // both a normal replay exit and a stop during the switch.
                 this.replayDepth ??= { bars: m.bars };
                 const replayFrom = replayCarry.revealedEnd - this.barIntervalMs();
-                const replayBars = Math.min(Math.ceil((Date.now() - replayFrom) / this.barIntervalMs()) + 50, 10_000);
+                const replayBars = Math.min(Math.ceil((Date.now() - replayFrom) / this.barIntervalMs()) + 50, 25_000);
                 if (replayBars > (m.bars ?? 500)) m.bars = replayBars;
             }
             // Carrying the window is not enough — the incoming series must REACH it, or
@@ -1039,7 +1073,7 @@ private replayBackfillTarget: number | null = null;
         // indices, so tearing the sessions down would recompute everything and flash a
         // stale plot for the whole load. The backfill pokes them per prepend instead —
         // the same path the initial progressive load already uses.
-        if (!depthOnly && !replayBack) {
+        if (!depthOnly && !replayBack && !carry) {
             this.restartNativeIndicators();
             this.restartChartTypeEngine();
             this.reexecuteIndicators();
@@ -1169,26 +1203,10 @@ private async backfillHistory(gen: number, requested: number): Promise<void> {
                 to: this.rawBars[0]!.time,
                 limit: replayTarget !== null ? step + 1 : Math.min(step, remaining) + 1,
             });
-
-            console.log('[replay-backfill]', {
-                target: replayTarget !== null ? new Date(replayTarget).toISOString() : null,
-                requested,
-                oldestBefore: new Date(this.rawBars[0]!.time).toISOString(),
-                chunkLength: chunk.length,
-                chunkFirst: chunk[0] ? new Date(chunk[0].time).toISOString() : null,
-                chunkLast: chunk.length ? new Date(chunk[chunk.length - 1]!.time).toISOString() : null,
-            });
-
             if (this.generation !== gen) return;
 
             const oldest = this.rawBars[0]!.time;
             const head = chunk.filter((b) => b.time < oldest);
-
-            console.log('[replay-backfill-head]', {
-                headLength: head.length,
-                oldestAfter: head[0] ? new Date(head[0].time).toISOString() : null,
-                targetReached: head.length > 0 && head[0]!.time <= (replayTarget ?? 0),
-            });
 
             if (head.length === 0) {
                 this.completeHistory('genesis');
@@ -1203,8 +1221,12 @@ private async backfillHistory(gen: number, requested: number): Promise<void> {
                 }
             }
 
-            this.setBarSeries([...head, ...this.rawBars], { preserveView: true });
-            this.notifySessionsBars('backfill');
+            if (replayTarget !== null && !this.replayQueue) {
+                this.rawBars = [...head, ...this.rawBars];
+            } else {
+                this.setBarSeries([...head, ...this.rawBars], { preserveView: true });
+                this.notifySessionsBars('backfill');
+            }
             this.events.emit('history:progress', {
                 loaded: this.rawBars.length,
                 target: requested,
@@ -1257,6 +1279,7 @@ private async backfillHistory(gen: number, requested: number): Promise<void> {
             if (this.generation !== gen || this.rawBars.length === 0) return; // a market switch superseded the request
         }
         const oldest = this.rawBars[0]!.time;
+        let pendingPlayAfterLoad = false;
         if (opts.from < oldest && this.canHeal() && typeof this.feed.loadRange === 'function') {
             // Deepen through the depth-only path. Bars per interval overestimates on
             // session-bound markets, which only over-fetches; genesis clamps the rest.
@@ -1281,6 +1304,7 @@ try {
 
 if (!this.replayLoading || this.generation !== gen || this.rawBars.length === 0) return;
 
+pendingPlayAfterLoad = Boolean(this.replayLoading.pendingPlay);
 this.replayLoading = null;
 
 if (opts.from < this.rawBars[0]!.time) {
@@ -1307,6 +1331,9 @@ if (opts.from < this.rawBars[0]!.time) {
         if (wasPlaying) this.events.emit('replay:pause', undefined);
         this.events.emit('replay:start', { cursorTime: tape[cut - 1]!.time, remaining: this.replayQueue.length });
         this.prefetchTicks();
+        if (pendingPlayAfterLoad && !this.replayCarrying) {
+            this.replayPlay();
+        }
     }
 
     /** Reveal the next queued bar through the live-bar path — or complete the bar forming
@@ -1399,6 +1426,10 @@ replayStepBack(): boolean {
                 return; // stopped or superseded meanwhile — already announced
             }
             if (!this.replayQueue) {
+                if (this.rawBars.length > 0 && this.bars.length === 0) {
+                    this.setBarSeries(this.rawBars);
+                    this.restartBarConsumers({ blank: false });
+                }
                 this.events.emit('replay:end', { reason: 'market' });
                 this.startLive();
             } else if (carry.playing) this.replayPlay();
@@ -1463,6 +1494,9 @@ replayStepBack(): boolean {
             if (this.replayCarrying && !this.replayCarrying.cancelled) {
                 this.replayCarrying.playing = true;
                 this.events.emit('replay:play', { intervalMs: this.replayIntervalMs });
+            } else if (this.replayLoading) {
+                this.replayLoading.pendingPlay = true;
+                this.events.emit('replay:play', { intervalMs: this.replayIntervalMs });
             }
             return;
         }
@@ -1479,6 +1513,11 @@ replayStepBack(): boolean {
                 this.replayCarrying.playing = false;
                 this.events.emit('replay:pause', undefined);
             }
+            if (!this.replayPlaying) return;
+        }
+        if (this.replayLoading?.pendingPlay) {
+            this.replayLoading.pendingPlay = false;
+            this.events.emit('replay:pause', undefined);
             if (!this.replayPlaying) return;
         }
         if (!this.replayPlaying) return;
@@ -1517,8 +1556,8 @@ replayStepBack(): boolean {
     replayState(): ReplayState {
         const active = this.replayQueue !== null;
         return {
-            active: active || this.replayCarrying !== null, // a replay carried over a switch stays on while the new bars load
-            playing: this.replayCarrying?.playing ?? this.replayPlaying,
+            active: active || this.replayCarrying !== null || this.replayLoading !== null, // stay active across timeframe carry & history load
+            playing: this.replayCarrying?.playing ?? this.replayLoading?.pendingPlay ?? this.replayPlaying,
             cursorTime: active ? (this.rawBars[this.rawBars.length - 1]?.time ?? null) : null,
             remaining: this.replayQueue?.length ?? 0,
             nextTime: this.replayForming?.bar.time ?? this.replayQueue?.[0]?.time ?? null,

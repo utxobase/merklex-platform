@@ -38,7 +38,7 @@ const CSS = css`@layer vela.chrome {
 
 .vela-bar-replay-toolbar {
     position: relative;
-    z-index: ${t.z.menu};
+    z-index: ${t.z.dialog};
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center;
@@ -609,7 +609,7 @@ export class BarReplayBar {
     private currentSpeedMs = 1000;
     private currentSpeedMult = '1';
     private isVisible = false;
-    private awaitingReplayResume = false;
+    private readonly loadingCells = new Set<string>();
 
     private viewYear: number;
     private viewMonth: number; // 0..11 UTC
@@ -990,19 +990,38 @@ export class BarReplayBar {
         doc.addEventListener('pointerdown', onDocPointer);
         this.unsubReplay.push(() => doc.removeEventListener('pointerdown', onDocPointer));
 
+        // Drop keyboard focus from toolbar buttons after pointer clicks so Spacebar always toggles play/pause.
+        const onToolbarClick = (e: MouseEvent): void => {
+            if (e.detail <= 0) return;
+            const btn = (e.target as HTMLElement | null)?.closest('button');
+            if (btn instanceof HTMLButtonElement) btn.blur();
+        };
+        this.el.addEventListener('click', onToolbarClick);
+
         // Keyboard hotkeys
+        const isTextEntry = (el: HTMLElement | null): boolean => {
+            if (!el) return false;
+            if (el.isContentEditable) return true;
+            if (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+            if (el.tagName === 'INPUT') {
+                const kind = (el as HTMLInputElement).type.toLowerCase();
+                return kind !== 'range' && kind !== 'button' && kind !== 'checkbox' && kind !== 'radio';
+            }
+            return false;
+        };
         const onGlobalKey = (e: KeyboardEvent): void => {
             if (!this.modalBackdropEl.hidden && e.code === 'Escape') {
                 this.closeDateModal();
                 return;
             }
-            if (!this.isVisible) return;
+            if (!this.isVisible || !this.modalBackdropEl.hidden) return;
             const target = e.target as HTMLElement | null;
-            if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+            if (isTextEntry(target)) return;
 
             if (e.code === 'Space') {
                 e.preventDefault();
-                this.togglePlay();
+                e.stopPropagation();
+                if (!e.repeat) this.togglePlay();
             } else if (e.code === 'ArrowRight') {
                 e.preventDefault();
                 this.deps.replay.step();
@@ -1016,8 +1035,20 @@ export class BarReplayBar {
                 this.toggleStartMenu(false);
             }
         };
+        const onGlobalKeyUp = (e: KeyboardEvent): void => {
+            if (!this.isVisible || !this.modalBackdropEl.hidden) return;
+            if (e.code === 'Space' && !isTextEntry(e.target as HTMLElement | null)) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+        };
         doc.addEventListener('keydown', onGlobalKey);
-        this.unsubReplay.push(() => doc.removeEventListener('keydown', onGlobalKey));
+        doc.addEventListener('keyup', onGlobalKeyUp);
+        this.unsubReplay.push(() => {
+            this.el.removeEventListener('click', onToolbarClick);
+            doc.removeEventListener('keydown', onGlobalKey);
+            doc.removeEventListener('keyup', onGlobalKeyUp);
+        });
 
         this.unsubReplay.push(
             this.deps.replay.on('replay:start', () => this.syncState()),
@@ -1049,38 +1080,40 @@ export class BarReplayBar {
 
     private watchCell(cell: { id: string; chart: Vela; host?: HTMLElement }): void {
         this.watchedCells.get(cell.id)?.();
+        const clearCellLoading = (): void => {
+            if (!this.loadingCells.delete(cell.id)) return;
+            this.setLoading(this.loadingCells.size > 0);
+            this.syncState();
+        };
         const offs = [
             cell.chart.on('load:start', () => {
                 if (this.deps.replay.state.active || cell.chart.replay.state.active) {
-                    this.awaitingReplayResume = true;
+                    this.loadingCells.add(cell.id);
                     this.setLoading(true);
                 }
             }),
             cell.chart.on('load:end', () => {
-                if (!this.awaitingReplayResume || (!this.deps.replay.state.active && !cell.chart.replay.state.active)) {
-                    this.awaitingReplayResume = false;
-                    this.setLoading(false);
-                    this.syncState();
+                if (!this.loadingCells.has(cell.id)) return;
+                if (!this.deps.replay.state.active && !cell.chart.replay.state.active) {
+                    clearCellLoading();
                 }
             }),
             cell.chart.on('market:changed', () => {
                 this.tfBadgeEl.textContent = this.readActiveTimeframe();
+                if (!this.deps.replay.state.active && !cell.chart.replay.state.active) {
+                    clearCellLoading();
+                }
             }),
             cell.chart.on('replay:start', () => {
-                if (!this.awaitingReplayResume) return;
-                this.awaitingReplayResume = false;
-                this.setLoading(false);
-                this.syncState();
+                clearCellLoading();
             }),
             cell.chart.on('replay:end', () => {
-                if (!this.awaitingReplayResume) return;
-                this.awaitingReplayResume = false;
-                this.setLoading(false);
-                this.syncState();
+                clearCellLoading();
             }),
         ];
         this.watchedCells.set(cell.id, () => {
             for (const off of offs) off();
+            clearCellLoading();
         });
     }
 
@@ -1225,10 +1258,28 @@ export class BarReplayBar {
     }
 
     private togglePlay(): void {
-        if (this.deps.replay.state.playing) {
+        const state = this.deps.replay.state;
+        if (state.playing) {
             this.deps.replay.pause();
-        } else {
-            this.deps.replay.play(this.currentSpeedMs);
+            this.syncState();
+            return;
+        }
+        this.deps.replay.play(this.currentSpeedMs);
+        if (!this.deps.replay.state.active) {
+            const bounds = this.deps.replay.bounds;
+            if (bounds && bounds.last > bounds.first) {
+                const span = bounds.last - bounds.first;
+                const rewind = Math.min(span * 0.3, 60 * 3600_000);
+                const from = Math.max(bounds.first, bounds.last - rewind);
+                void this.deps.replay.start({ from }).then(() => {
+                    if (this.deps.replay.state.active) {
+                        this.deps.replay.play(this.currentSpeedMs);
+                    }
+                    this.syncState();
+                });
+            } else {
+                this.enterPick();
+            }
         }
         this.syncState();
     }
@@ -1380,6 +1431,8 @@ export class BarReplayBar {
     }
 
     close(): void {
+        this.loadingCells.clear();
+        this.setLoading(false);
         this.exitPick();
         this.toggleStartMenu(false);
         this.closeDateModal();
