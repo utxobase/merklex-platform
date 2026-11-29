@@ -168,6 +168,19 @@ const injectStyles = defineStyles(
                     transform: rotate(90deg);
                 }
             }
+            [data-slot='collapsible-content'][data-state='open'] {
+                animation: vela-collapsible-in ${t.dur.med} ${t.ease};
+            }
+            @keyframes vela-collapsible-in {
+                from {
+                    opacity: 0;
+                    transform: translateY(-4px);
+                }
+                to {
+                    opacity: 1;
+                    transform: translateY(0);
+                }
+            }
         }
     `,
 );

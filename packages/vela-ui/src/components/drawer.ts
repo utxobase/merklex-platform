@@ -155,35 +155,63 @@ const injectStyles = defineStyles(
             }
             @keyframes vela-drawer-in {
                 from {
+                    opacity: 0.5;
                     transform: translateY(100%);
                 }
                 to {
+                    opacity: 1;
                     transform: translateY(0);
+                }
+            }
+            [data-slot='drawer-content'][data-closing] {
+                animation: vela-drawer-out ${t.dur.med} ${t.ease} forwards;
+            }
+            [data-slot='drawer-backdrop'][data-closing] {
+                animation: vela-backdrop-out ${t.dur.med} ease forwards;
+            }
+            @keyframes vela-drawer-out {
+                from {
+                    opacity: 1;
+                    transform: translateY(0);
+                }
+                to {
+                    opacity: 0;
+                    transform: translateY(40%);
                 }
             }
             @keyframes vela-drawer-in-top {
                 from {
+                    opacity: 0.5;
                     transform: translateY(-100%);
                 }
                 to {
+                    opacity: 1;
                     transform: translateY(0);
                 }
             }
             @keyframes vela-drawer-in-right {
                 from {
+                    opacity: 0.5;
                     transform: translateX(100%);
                 }
                 to {
+                    opacity: 1;
                     transform: translateX(0);
                 }
             }
             @keyframes vela-drawer-in-left {
                 from {
+                    opacity: 0.5;
                     transform: translateX(-100%);
                 }
                 to {
+                    opacity: 1;
                     transform: translateX(0);
                 }
+            }
+            @keyframes vela-backdrop-out {
+                from { opacity: 1; }
+                to { opacity: 0; }
             }
             /* The grab zone owns its touches (drag-to-dismiss), so the browser must not scroll it. */
             [data-slot='drawer-grab'] {

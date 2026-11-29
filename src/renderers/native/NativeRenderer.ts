@@ -72,6 +72,7 @@ import type { IRenderBackend } from './backend/IRenderBackend';
 import { ChromeRenderer } from './chrome/ChromeRenderer';
 import { PriceAxisTickSource } from './chrome/priceAxisTicks';
 import { LabelTooltip } from './chrome/LabelTooltip';
+import { PriceAlertsOverlay } from './chrome/PriceAlertsOverlay';
 import { AXIS_MASTER_W, AXIS_MERGED_W } from './chrome/axisLayout';
 import { CrosshairRenderer } from './chrome/CrosshairRenderer';
 import { SettingsDialog } from './chrome/SettingsDialog';
@@ -92,7 +93,7 @@ import { MARK_PULSE_MS } from './chrome/marks/paint';
 import type { MarkClickEvent, MarkGroup, TimelineMark } from '../../core/marks/types';
 import { rescaleAround, shiftScale } from './core/manualScale';
 import { resizeSplit, type PaneSplit } from './core/paneResize';
-import { type ChartConfig, CHART_CONFIG_VERSION, factoryResetConfig, followThemeColors, themeColorFollower, columnsColorFollower, columnsDefaultColors, mergeConfig, BASELINE_TOP_LINE, BASELINE_BOTTOM_LINE, BASELINE_FILL_ALPHA, BASELINE_FILL_ALPHA_FAR, withAlpha, priceStyleIds, basePaintingOf, candleOverrideFor, effectiveCandlePaint, sanitizeCrosshairOverride } from './core/chartConfig';
+import { type ChartConfig, CHART_CONFIG_VERSION, defaultSecondaryBackground, factoryResetConfig, followThemeColors, themeColorFollower, columnsColorFollower, columnsDefaultColors, mergeConfig, BASELINE_TOP_LINE, BASELINE_BOTTOM_LINE, BASELINE_FILL_ALPHA, BASELINE_FILL_ALPHA_FAR, withAlpha, priceStyleIds, basePaintingOf, candleOverrideFor, effectiveCandlePaint, sanitizeCrosshairOverride } from './core/chartConfig';
 import { BackdropRenderer } from './backdrop/BackdropRenderer';
 import { VolumeRenderer, VOLUME_PANE_FILL_FRAC } from './volume/VolumeRenderer';
 import { rendererLayers, foldBaseModulation, type RendererLayerArgs, type RendererLayerDefinition, type RendererLayerInstance, type BasePaintingModulation } from './layers';
@@ -103,7 +104,7 @@ import { rasterizeOverlay } from '../shared/dom-raster';
 import type { HostSettingsSection } from './chrome/SettingsDialog';
 import { settingsIdCatalog } from './chrome/settings-visibility';
 import { VpvrRenderer } from './vpvr/VpvrRenderer';
-import { DARK_THEME, LIGHT_THEME, registeredThemeIdOf } from '../../core/theme';
+import { DARK_THEME, LIGHT_THEME, DEFAULT_THEME_CONTRAST, clampThemeContrast, registeredThemeIdOf } from '../../core/theme';
 import { isDarkColor } from '../../core/color';
 import { iconAt } from '../../core/icons';
 import { BEARISH, BULLISH } from '../../core/palette';
@@ -150,6 +151,9 @@ const INTRO_MODEL_FADE_MS = 350;
 // Fling ends when on-screen motion drops below this (PIXELS/ms). Kept in pixel units
 // so the stop point is zoom-invariant + agrees with InputController's FLING_MIN_SPEED.
 const FLING_STOP_PX = 0.02;
+const DRAG_PAN_EASE_MS = 18; // sub-frame cursor drag smoothing (filters pointer poll jitter without mushy lag)
+const CROSSHAIR_EASE_MS = 24;
+const CROSSHAIR_FADE_MS = 32;
 const MARK_FLASH_MS = 220; // a content-less mark click's filled flash — the acknowledgement when no popup opens
 
 /** The frame clock (ms) the mark lane's hover pulse and click flash run on. */
@@ -322,13 +326,26 @@ export class NativeRenderer implements IChartRenderer {
     private loadingEl: HTMLElement | null = null;
     private modelAlpha = 1; // indicator-model opacity: 0 during the candle reveal, fades to 1 after
     private targetBarSpacing = 0; // eased zoom target
+    private viewportTarget: ViewportState | null = null; // full-scale animated range glide target
     private zoomAnchorLogical = 0; // logical kept pinned under the cursor while zooming
     private zoomAnchorX = 0; // pixel the anchor logical is pinned to
     private zoomAnchorMode: 'cursor' | 'right' = 'right'; // wheel-zoom anchor (right edge by default, the common idiom)
     private panVelocity = 0; // inertial rightOffset velocity (logical units / ms)
+    private dragTargetRO: number | null = null; // cursor/touch pan target rightOffset coalesced to Animator frames
+    private dragTargetSmooth = false;
+    private dragPointerDown = false;
+    private dragScaleActive = false;
+    private pendingDataPaint = false;
+    private pendingChromePaint = false;
+    private pendingViewportEmit = false;
+    private pendingCrosshairEmit: { x: number; y: number; inData: boolean } | null = null;
+    private crosshairAnimX: number | null = null;
+    private crosshairAnimY: number | null = null;
+    private crosshairAlpha = 1;
 
     private bars: OHLCV[] = [];
     private didInitialFit = false;
+    private pendingVisibleRange: { range: VisibleRange; opts?: VisibleRangeOptions } | null = null;
     /** A data-tier paint has happened (scales + drawing resolvers are real) — gates the
      *  cheap chrome-only repaint so it never draws over placeholder state. */
     private paintedData = false;
@@ -373,7 +390,12 @@ export class NativeRenderer implements IChartRenderer {
     private rightAxisW = RIGHT_AXIS_W; // total right-gutter width (master column + merged-scale columns)
     private paneControls: PaneControls | null = null; // per-pane hover button cluster (top-right)
     private axisScaleButtons: AxisScaleButtons | null = null; // A/L hover buttons at the bottom of each pane's price scale
+    private priceAlertsOverlay: PriceAlertsOverlay | null = null;
     private readonly paneActionCbs = new Set<(a: PaneAction) => void>();
+    private readonly priceAlertAddCbs = new Set<(price: number) => void>();
+    private readonly priceAlertMoveCbs = new Set<(id: string, price: number) => void>();
+    private readonly priceAlertDeleteCbs = new Set<(id: string) => void>();
+    private readonly priceAlertSoundToggleCbs = new Set<(id: string, sound: boolean) => void>();
 
     // ── data window (crosshair OHLC + per-series readout, pulled by host panels) ──
     private hoverLogical: number | null = null; // bar under the crosshair; null when off a bar
@@ -409,6 +431,9 @@ export class NativeRenderer implements IChartRenderer {
     private readonly configChangedCbs = new Set<() => void>();
     /** The settings dialog's Canvas → Theme row raises the pick here; the host applies it. */
     private readonly themeSelectCbs = new Set<(theme: ThemeId) => void>();
+    private readonly themeContrastCbs = new Set<(contrast: number) => void>();
+    private themeContrastValue = DEFAULT_THEME_CONTRAST;
+    private themeIdHint: ThemeId | null = null;
     /** First-run config snapshot — what "Reset defaults" restores. */
     private factoryConfig: ChartConfig | null = null;
     /** The app theme {@link factoryConfig} was taken under: its candle colors are the snapshot's defaults. */
@@ -584,6 +609,7 @@ export class NativeRenderer implements IChartRenderer {
                 for (const pane of this.scene.panes.values()) {
                     pane.manualScale = value ? null : { ...pane.scale };
                 }
+                if (value && this.animAutoscale.on && this.coords.barCount > 0) this.animator?.start();
                 break;
             case 'timezone':
                 this.scene.timezone = typeof value === 'string' && value ? value : 'UTC';
@@ -945,6 +971,14 @@ export class NativeRenderer implements IChartRenderer {
             })(),
             series: { style: this.chosenStyle, baseline: this.scene.baselineValue, spacing: this.coords.spacingScale },
             sessions: { premarketColor: s.sessions.premarketColor, postmarketColor: s.sessions.postmarketColor, extendedColor: s.sessions.extendedColor },
+            canvas: {
+                backgroundType: s.canvas.backgroundType,
+                backgroundSecondary: s.canvas.backgroundSecondary ?? defaultSecondaryBackground(t.background),
+                gridVertStyle: s.canvas.gridVertStyle,
+                gridHorzStyle: s.canvas.gridHorzStyle,
+                gridOpacity: s.canvas.gridOpacity,
+                gridWidth: s.canvas.gridWidth,
+            },
         };
     }
 
@@ -998,6 +1032,14 @@ export class NativeRenderer implements IChartRenderer {
         // grid
         s.gridVert = { visible: next.grid.vertLines.visible, color: keepInherit(s.gridVert.color, next.grid.vertLines.color, prevTheme.gridColor) };
         s.gridHorz = { visible: next.grid.horzLines.visible, color: keepInherit(s.gridHorz.color, next.grid.horzLines.color, prevTheme.gridColor) };
+        s.canvas = {
+            backgroundType: next.canvas.backgroundType,
+            backgroundSecondary: keepInherit(s.canvas.backgroundSecondary, next.canvas.backgroundSecondary, defaultSecondaryBackground(prevTheme.background)),
+            gridVertStyle: next.canvas.gridVertStyle,
+            gridHorzStyle: next.canvas.gridHorzStyle,
+            gridOpacity: next.canvas.gridOpacity,
+            gridWidth: next.canvas.gridWidth,
+        };
         // crosshair
         s.crosshair = {
             color: next.crosshair.color,
@@ -1103,6 +1145,7 @@ export class NativeRenderer implements IChartRenderer {
         this.inputsUI?.setTheme(this.theme);
         this.paneControls?.setTheme(this.theme);
         this.axisScaleButtons?.setTheme(this.theme);
+        this.priceAlertsOverlay?.setTheme(this.theme);
         // Re-theme the docked drawing toolbar on the STABLE chrome surface, so editing the
         // plot background (layout.background) never bleeds into the toolbar.
         this.userDrawings?.setTheme(this.chromeTheme());
@@ -1194,10 +1237,25 @@ export class NativeRenderer implements IChartRenderer {
      *  independently); a pick is raised to the host (`onThemeSelect`), which owns the
      *  canonical theme. */
     private syncThemeControl(): void {
-        const current = registeredThemeIdOf(this.appTheme) ?? (isDarkColor(this.surfaceBackground) ? 'dark' : 'light');
-        this.settingsDialog?.setThemeControl(current, (name) => {
-            for (const cb of this.themeSelectCbs) cb(name);
-        });
+        const current = this.themeIdHint
+            ?? registeredThemeIdOf(this.appTheme)
+            ?? (this.surfaceBackground.trim().toLowerCase() === '#000000' ? 'black' : isDarkColor(this.surfaceBackground) ? 'dark' : 'light');
+        this.settingsDialog?.setThemeControl(
+            current,
+            (name) => {
+                this.themeIdHint = name;
+                for (const cb of this.themeSelectCbs) cb(name);
+            },
+            {
+                value: this.themeContrastValue,
+                onChange: (contrast) => {
+                    const next = clampThemeContrast(contrast);
+                    if (next === this.themeContrastValue) return;
+                    this.themeContrastValue = next;
+                    for (const cb of this.themeContrastCbs) cb(next);
+                },
+            },
+        );
     }
 
     private toggleSettingsDialog(section?: string): void {
@@ -1309,7 +1367,7 @@ export class NativeRenderer implements IChartRenderer {
     /** Track cursor proximity to the scroll button on the plot (bubbles from the button too,
      *  so moving onto the button doesn't count as leaving). */
     private readonly onScrollProximityMove = (e: PointerEvent): void => {
-        if (!this.scrollButton || !this.plot) return;
+        if (!this.scrollButton || !this.plot || this.coords.barCount === 0 || this.coords.getViewport().rightOffset >= 0 || (e.buttons ?? 0) !== 0) return;
         const rect = this.plot.getBoundingClientRect();
         const cx = rect.width - this.scrollBtnRightPx - SCROLL_BTN_SIZE / 2;
         const cy = rect.height - this.scrollBtnBottomPx - SCROLL_BTN_SIZE / 2;
@@ -1334,11 +1392,10 @@ export class NativeRenderer implements IChartRenderer {
         const btn = this.scrollButton;
         if (!btn) return;
         const latestOffScreen = this.coords.barCount > 0 && this.coords.getViewport().rightOffset < 0;
-        if (this.layoutMode === 'mobile') {
-            btn.style.display = latestOffScreen ? 'flex' : 'none';
-            return;
-        }
-        btn.style.display = latestOffScreen && this.pointerNearScrollBtn ? 'flex' : 'none';
+        const nextDisplay = this.layoutMode === 'mobile'
+            ? (latestOffScreen ? 'flex' : 'none')
+            : (latestOffScreen && this.pointerNearScrollBtn ? 'flex' : 'none');
+        if (btn.style.display !== nextDisplay) btn.style.display = nextDisplay;
     }
 
     /** Glide the view back to the most recent bars, keeping the current zoom (barSpacing). */
@@ -1356,6 +1413,9 @@ export class NativeRenderer implements IChartRenderer {
             return;
         }
         this.panVelocity = 0;
+        this.dragTargetRO = null;
+        this.dragPointerDown = false;
+        this.dragScaleActive = false;
         this.targetBarSpacing = vp.barSpacing; // keep zoom fixed so animTick doesn't re-anchor
         this.scrollTargetRO = target;
         this.animator.start();
@@ -1387,7 +1447,15 @@ export class NativeRenderer implements IChartRenderer {
         out.height = this.dataCanvas.height;
         const ctx = out.getContext('2d');
         if (!ctx) return null;
-        ctx.fillStyle = this.theme.background;
+        const cStyle = this.scene.style.canvas;
+        if (cStyle.backgroundType === 'gradient') {
+            const g = ctx.createLinearGradient(0, 0, 0, out.height);
+            g.addColorStop(0, this.theme.background);
+            g.addColorStop(1, cStyle.backgroundSecondary ?? defaultSecondaryBackground(this.theme.background));
+            ctx.fillStyle = g;
+        } else {
+            ctx.fillStyle = this.theme.background;
+        }
         ctx.fillRect(0, 0, out.width, out.height);
         // DOM replicas share the plot's coordinate space (the canvases fill it).
         const plotRect = this.plot?.getBoundingClientRect();
@@ -1635,10 +1703,14 @@ export class NativeRenderer implements IChartRenderer {
         this.input = new InputController({
             getCoords: () => this.coords,
             apply: (vp) => this.applyViewport(vp),
+            freeze: () => this.freezeViewport(),
+            dragPan: (vp, smooth) => this.dragViewport(vp, smooth),
+            endDragPan: () => this.endDragViewport(),
             zoomTo: (target, anchorLogical, anchorX) => this.zoomTo(target, anchorLogical, anchorX),
             fling: (v) => this.fling(v),
             onPointerMove: (x, y) => this.handlePointerMove(x, y),
             onClick: (x, y) => {
+                if (this.priceAlertsOverlay?.handlePickClick(y)) return;
                 if (this.handleMarkClick(x, y)) return; // a lane glyph takes the click whole
                 this.userDrawings?.deselect(); // a click on the empty plot ends a (multi-)selection
                 this.handleClick(x, y);
@@ -1647,9 +1719,9 @@ export class NativeRenderer implements IChartRenderer {
                 for (const cb of this.axisLongPressCbs) cb({ axis, x, y });
             },
             beginPriceScale: (x, y) => this.beginPriceScale(x, y),
-            priceScaleBy: (dy) => this.priceScaleBy(dy),
+            priceScaleBy: (dy, smooth) => this.priceScaleBy(dy, smooth),
             beginPricePan: (y, unlock) => this.beginPricePan(y, unlock),
-            pricePanBy: (dy) => this.pricePanBy(dy),
+            pricePanBy: (dy, smooth) => this.pricePanBy(dy, smooth),
             resetPriceScale: (x, y) => this.resetPriceScale(x, y),
             dataDblClick: (x, y) => this.dataDblClick(x, y),
             paneSeparatorAt: (y) => this.paneSeparatorAt(y),
@@ -1848,6 +1920,23 @@ export class NativeRenderer implements IChartRenderer {
             },
         });
 
+        this.priceAlertsOverlay = new PriceAlertsOverlay(this.plot, theme, {
+            i18n: () => this.i18n ?? englishTranslator(),
+            onAdd: (price) => {
+                for (const cb of this.priceAlertAddCbs) cb(price);
+            },
+            onMove: (id, price) => {
+                for (const cb of this.priceAlertMoveCbs) cb(id, price);
+            },
+            onDelete: (id) => {
+                for (const cb of this.priceAlertDeleteCbs) cb(id);
+            },
+            onSoundToggle: (id, sound) => {
+                for (const cb of this.priceAlertSoundToggleCbs) cb(id, sound);
+            },
+        });
+        this.plot.ownerDocument.addEventListener('keydown', this.onPriceAlertKeyDown);
+
         this.resizeObserver = new ResizeObserver((entries) => {
             for (const e of entries) {
                 if (e.target !== this.plot) continue;
@@ -1951,6 +2040,7 @@ export class NativeRenderer implements IChartRenderer {
         this.inputsUI.setTheme(theme);
         this.paneControls?.setTheme(this.theme);
         this.axisScaleButtons?.setTheme(this.theme);
+        this.priceAlertsOverlay?.setTheme(this.theme);
         // An open dialog rebuilds on setTheme — hand it the re-based config + the new
         // current of its Theme row first, so the rebuilt controls show live values.
         this.settingsDialog?.refreshConfig(this.getConfig());
@@ -2014,6 +2104,7 @@ export class NativeRenderer implements IChartRenderer {
         if (this.keyboardEnabled && this.dataCanvas?.hasAttribute('aria-label')) this.dataCanvas.setAttribute('aria-label', this.t(TEXT.keyboardHelp));
         this.paneControls?.refresh();
         this.axisScaleButtons?.relabel();
+        this.priceAlertsOverlay?.relabel();
         if (this.attributionEl && this.attributionHtml === null) this.rebuildAttribution();
         if (this.inputsUI) {
             for (const model of this.scene.indicators.values()) {
@@ -2079,6 +2170,9 @@ export class NativeRenderer implements IChartRenderer {
         this.inputsUI?.destroy();
         this.paneControls?.destroy();
         this.axisScaleButtons?.destroy();
+        this.plot.ownerDocument.removeEventListener('keydown', this.onPriceAlertKeyDown);
+        this.priceAlertsOverlay?.destroy();
+        this.priceAlertsOverlay = null;
         this.resizeObserver?.disconnect();
         this.resizeObserver = null;
         this.dprMedia?.removeEventListener('change', this.onDprChange);
@@ -2178,10 +2272,16 @@ export class NativeRenderer implements IChartRenderer {
         // full history). Still fit the first time, even with preserveView, so there's
         // always an initial frame.
         const skipFit = opts?.preserveView === true && this.didInitialFit;
-        if (this.coords.width > 0 && !skipFit) {
-            if (this.didInitialFit) this.reframeKeepZoom();
-            else this.fitContent();
-            this.didInitialFit = true;
+        if (this.coords.width > 0 && this.coords.barCount > 0 && !skipFit) {
+            if (this.pendingVisibleRange) {
+                const pending = this.pendingVisibleRange;
+                this.pendingVisibleRange = null;
+                this.setVisibleRange(pending.range, pending.opts);
+            } else {
+                if (this.didInitialFit) this.reframeKeepZoom();
+                else this.fitContent();
+                this.didInitialFit = true;
+            }
         }
         if (!this.introPlayed && this.bars.length > 0) {
             this.introPlayed = true; // play the reveal once, when candles first appear
@@ -2647,6 +2747,17 @@ export class NativeRenderer implements IChartRenderer {
         return () => this.themeSelectCbs.delete(cb);
     }
 
+    onThemeContrastSelect(cb: (contrast: number) => void): Unsubscribe {
+        this.themeContrastCbs.add(cb);
+        return () => this.themeContrastCbs.delete(cb);
+    }
+
+    setThemeContrastState(contrast: number, themeId?: ThemeId): void {
+        this.themeContrastValue = clampThemeContrast(contrast);
+        if (themeId !== undefined) this.themeIdHint = themeId;
+        this.syncThemeControl();
+    }
+
     onCrosshairMove(cb: (e: CrosshairEvent) => void): Unsubscribe {
         this.crosshairCbs.add(cb);
         return () => this.crosshairCbs.delete(cb);
@@ -2661,6 +2772,40 @@ export class NativeRenderer implements IChartRenderer {
         this.axisLongPressCbs.add(cb);
         return () => this.axisLongPressCbs.delete(cb);
     }
+
+    setPriceAlerts(alerts: readonly import('../../core/ports/IChartRenderer').PriceAlertView[]): void {
+        this.priceAlertsOverlay?.setAlerts(alerts);
+    }
+
+    setPriceAlertPicking(picking: boolean): void {
+        this.priceAlertsOverlay?.setPicking(picking);
+    }
+
+    onPriceAlertAdd(cb: (price: number) => void): Unsubscribe {
+        this.priceAlertAddCbs.add(cb);
+        return () => this.priceAlertAddCbs.delete(cb);
+    }
+
+    onPriceAlertMove(cb: (id: string, price: number) => void): Unsubscribe {
+        this.priceAlertMoveCbs.add(cb);
+        return () => this.priceAlertMoveCbs.delete(cb);
+    }
+
+    onPriceAlertDelete(cb: (id: string) => void): Unsubscribe {
+        this.priceAlertDeleteCbs.add(cb);
+        return () => this.priceAlertDeleteCbs.delete(cb);
+    }
+
+    onPriceAlertSoundToggle(cb: (id: string, sound: boolean) => void): Unsubscribe {
+        this.priceAlertSoundToggleCbs.add(cb);
+        return () => this.priceAlertSoundToggleCbs.delete(cb);
+    }
+
+    private readonly onPriceAlertKeyDown = (e: KeyboardEvent): void => {
+        if (e.key === 'Escape' && this.priceAlertsOverlay?.isPicking) {
+            this.priceAlertsOverlay.setPicking(false);
+        }
+    };
 
     // ── timeline marks (the `chart.marks` model; see the port) ──
     setTimelineMarks(marks: readonly TimelineMark[], groups: readonly MarkGroup[]): void {
@@ -2711,6 +2856,11 @@ export class NativeRenderer implements IChartRenderer {
     }
 
     setVisibleRange(range: VisibleRange, opts?: VisibleRangeOptions): void {
+        if (this.coords.barCount === 0 || this.coords.width === 0) {
+            this.pendingVisibleRange = { range, opts };
+            return;
+        }
+        this.pendingVisibleRange = null;
         const fromL = this.coords.timeToLogical(range.from);
         const toL = this.coords.timeToLogical(range.to);
         const span = Math.max(1e-6, toL - fromL);
@@ -2718,6 +2868,11 @@ export class NativeRenderer implements IChartRenderer {
         const margin = opts?.rightMargin ? this.scene.style.margins.right : 0;
         const barSpacing = clampBarSpacing(this.coords.width / ((span + margin) * this.coords.spacingScale));
         const rightOffset = toL - (this.coords.barCount - 1) + margin;
+        this.didInitialFit = true;
+        if (opts?.animate && (this.animZoom.on || this.animScroll.on)) {
+            this.glideToViewport({ barSpacing, rightOffset });
+            return;
+        }
         this.applyViewport({ barSpacing, rightOffset });
     }
 
@@ -2740,11 +2895,76 @@ export class NativeRenderer implements IChartRenderer {
         this.animator.stop();
         this.panVelocity = 0;
         this.scrollTargetRO = null;
+        this.viewportTarget = null;
+        this.dragTargetRO = null;
+        this.dragPointerDown = false;
+        this.dragScaleActive = false;
+        this.pendingViewportEmit = false;
         const clamped = this.clampViewport(vp.barSpacing, vp.rightOffset);
         this.coords.setViewport(clamped);
         this.targetBarSpacing = clamped.barSpacing;
         this.scheduler.invalidate(InvalidateLevel.Full);
         this.emitViewportChange();
+    }
+
+    /** Freeze any active viewport animation at the current frame without forcing an extra redraw. */
+    private freezeViewport(): void {
+        this.animator.stop();
+        this.panVelocity = 0;
+        this.scrollTargetRO = null;
+        this.viewportTarget = null;
+        this.dragTargetRO = null;
+        this.dragPointerDown = false;
+        if (this.dragScaleActive) {
+            this.dragScaleActive = false;
+            for (const p of this.scene.panes.values()) if (p.manualScale) p.scale = { ...p.manualScale };
+            for (const sl of this.scene.indicatorScales.values()) if (sl.manualScale) sl.scale = { ...sl.manualScale };
+        }
+        const vp = this.coords.getViewport();
+        this.targetBarSpacing = vp.barSpacing;
+    }
+
+    /** Smooth or frame-coalesced drag update: keeps Animator running so autoscale/pan glide at frame rate. */
+    private dragViewport(vp: ViewportState, smooth: boolean): void {
+        const clamped = this.clampViewport(vp.barSpacing, vp.rightOffset);
+        if (!this.animPan.on && !this.animAutoscale.on) {
+            this.applyViewport(clamped);
+            return;
+        }
+        this.panVelocity = 0;
+        this.scrollTargetRO = null;
+        this.viewportTarget = null;
+        this.targetBarSpacing = clamped.barSpacing;
+        if (clamped.barSpacing !== this.coords.getViewport().barSpacing) {
+            this.coords.setViewport({ barSpacing: clamped.barSpacing, rightOffset: this.coords.getViewport().rightOffset });
+        }
+        this.dragTargetRO = clamped.rightOffset;
+        this.dragTargetSmooth = smooth && this.animPan.on;
+        this.dragPointerDown = true;
+        this.animator.start();
+    }
+
+    /** Gesture release/cancel: stop tracking pointer-down lock and let any sub-frame pan settle cleanly. */
+    private endDragViewport(): void {
+        this.dragPointerDown = false;
+        if (this.pendingCrosshairEmit && !this.animator.active) {
+            const p = this.pendingCrosshairEmit;
+            this.pendingCrosshairEmit = null;
+            this.emitCrosshairReadout(p.x, p.y, p.inData);
+        }
+    }
+
+    /** Full-scale smooth glide toward `vp` (both zoom and pan position animate together). */
+    private glideToViewport(vp: ViewportState): void {
+        const clamped = this.clampViewport(vp.barSpacing, vp.rightOffset);
+        this.panVelocity = 0;
+        this.scrollTargetRO = null;
+        this.dragTargetRO = null;
+        this.dragPointerDown = false;
+        this.dragScaleActive = false;
+        this.targetBarSpacing = clamped.barSpacing;
+        this.viewportTarget = clamped;
+        this.animator.start();
     }
 
     /** Eased cursor-anchored zoom: glide barSpacing → target, pinning the anchor logical at its pixel. */
@@ -2755,6 +2975,10 @@ export class NativeRenderer implements IChartRenderer {
         this.zoomAnchorX = anchorX;
         this.panVelocity = 0;
         this.scrollTargetRO = null;
+        this.viewportTarget = null;
+        this.dragTargetRO = null;
+        this.dragPointerDown = false;
+        this.dragScaleActive = false;
         if (!this.animZoom.on) {
             const v = this.clampViewport(barSpacing, this.anchoredRightOffset(barSpacing));
             this.coords.setViewport(v);
@@ -2769,8 +2993,16 @@ export class NativeRenderer implements IChartRenderer {
 
     /** Inertial pan: continue with a rightOffset velocity (logical units / ms) that decays. */
     private fling(velocity: number): void {
+        this.dragPointerDown = false;
+        this.dragScaleActive = false;
+        if (this.dragTargetRO != null && !this.dragTargetSmooth) {
+            const snapped = this.clampViewport(this.coords.getViewport().barSpacing, this.dragTargetRO);
+            this.coords.setViewport(snapped);
+        }
+        this.dragTargetRO = null;
         if (!this.animPan.on) return; // pan animation off → drag-release stops dead
         this.scrollTargetRO = null; // a fresh flick cancels an in-flight scroll-to-latest glide
+        this.viewportTarget = null;
         this.panVelocity = velocity;
         this.animator.start();
     }
@@ -2812,63 +3044,204 @@ export class NativeRenderer implements IChartRenderer {
         return { barSpacing: bs, rightOffset: ro };
     }
 
-    /** One animation frame: ease zoom + integrate inertia + glide autoscale, then paint. */
+    /** Whether smooth crosshair interpolation is active (disabled when animations are off or headless mocked). */
+    private crosshairAnimated(): boolean {
+        return this.animZoom.on || this.animPan.on || this.animScroll.on || this.animAutoscale.on;
+    }
+
+    /** Advance magnetic crosshair glide + entry fade smoothly toward the snapped cursor target. */
+    private advanceCrosshair(dtMs: number): boolean {
+        const ch = this.scene.crosshair;
+        if (!ch || !this.crosshairAnimated() || this.coords.barCount === 0 || this.coords.width === 0) {
+            return false;
+        }
+        const targetX = this.coords.logicalToX(Math.round(this.coords.xToLogical(ch.x)));
+        const targetY = ch.y;
+        const na = easeToward(this.crosshairAlpha, 1, dtMs, CROSSHAIR_FADE_MS);
+        const settledA = Math.abs(1 - na) <= 0.015;
+        this.crosshairAlpha = settledA ? 1 : na;
+        // During active chart dragging keep crosshair locked tightly to the rendered bar/cursor
+        // so it never rubber-bands behind sliding candles.
+        if (this.dragPointerDown) {
+            this.crosshairAnimX = targetX;
+            this.crosshairAnimY = targetY;
+            return !settledA;
+        }
+        const nx = easeToward(this.crosshairAnimX ?? targetX, targetX, dtMs, CROSSHAIR_EASE_MS);
+        const ny = easeToward(this.crosshairAnimY ?? targetY, targetY, dtMs, CROSSHAIR_EASE_MS);
+        const settledX = Math.abs(nx - targetX) <= 0.25;
+        const settledY = Math.abs(ny - targetY) <= 0.25;
+        this.crosshairAnimX = settledX ? targetX : nx;
+        this.crosshairAnimY = settledY ? targetY : ny;
+        return !(settledX && settledY && settledA);
+    }
+
+    private hasUnsettledScales(): boolean {
+        for (const p of this.scene.panes.values()) {
+            if (p.scale.min !== p.scaleTarget.min || p.scale.max !== p.scaleTarget.max || Boolean(p.scale.log) !== Boolean(p.scaleTarget.log)) return true;
+        }
+        for (const sl of this.scene.indicatorScales.values()) {
+            if (sl.scale.min !== sl.scaleTarget.min || sl.scale.max !== sl.scaleTarget.max) return true;
+        }
+        return false;
+    }
+
+    private hasUnsettledLiveBar(): boolean {
+        const target = this.bars[this.bars.length - 1];
+        if (!target || this.liveEaseTime !== target.time) return false;
+        return this.liveEaseHigh !== target.high || this.liveEaseLow !== target.low || this.liveEaseClose !== target.close;
+    }
+
+    /** One animation frame: ease zoom + integrate inertia + glide viewport/autoscale/crosshair, then paint. */
     private animTick(dtMs: number): boolean {
         const vp = this.coords.getViewport();
         let barSpacing = vp.barSpacing;
         let rightOffset = vp.rightOffset;
-        let active = false;
+        let viewportMoved = false;
+        let viewportSettled = false;
 
-        const tbs = this.targetBarSpacing;
-        if (Math.abs(barSpacing - tbs) > tbs * 1e-3) {
-            barSpacing = clampBarSpacing(easeToward(barSpacing, tbs, dtMs, this.animZoom.tau));
-            rightOffset = this.anchoredRightOffset(barSpacing);
-            active = true;
-        } else if (barSpacing !== tbs) {
-            barSpacing = tbs;
-            rightOffset = this.anchoredRightOffset(barSpacing);
-        }
-
-        const stopVel = FLING_STOP_PX / Math.max(1e-6, barSpacing * this.coords.spacingScale); // zoom-invariant stop point
-        if (Math.abs(this.panVelocity) > stopVel) {
-            rightOffset += this.panVelocity * dtMs;
-            const tau = this.animPan.tau; // 0 (switched off mid-fling) ⇒ the glide ends this frame
-            this.panVelocity = tau > 0 ? this.panVelocity * Math.exp(-dtMs / tau) : 0;
-            if (Math.abs(this.panVelocity) <= stopVel) this.panVelocity = 0;
-            else active = true;
-        }
-
-        // Scroll-to-latest glide: ease rightOffset toward the target margin at constant zoom.
-        if (this.scrollTargetRO != null) {
-            const target = this.scrollTargetRO;
-            const next = easeToward(rightOffset, target, dtMs, this.animScroll.tau);
-            if (Math.abs(next - target) < 1e-3) {
-                rightOffset = target;
-                this.scrollTargetRO = null;
+        if (this.viewportTarget) {
+            const vt = this.viewportTarget;
+            const tau = this.animScroll.on ? this.animScroll.tau : this.animZoom.tau;
+            const nextBs =
+                barSpacing > 0 && vt.barSpacing > 0
+                    ? clampBarSpacing(Math.exp(easeToward(Math.log(barSpacing), Math.log(vt.barSpacing), dtMs, tau)))
+                    : clampBarSpacing(easeToward(barSpacing, vt.barSpacing, dtMs, tau));
+            const nextRo = easeToward(rightOffset, vt.rightOffset, dtMs, tau);
+            if (Math.abs(nextBs - vt.barSpacing) <= vt.barSpacing * 1e-3 && Math.abs(nextRo - vt.rightOffset) < 1e-3) {
+                barSpacing = vt.barSpacing;
+                rightOffset = vt.rightOffset;
+                this.targetBarSpacing = vt.barSpacing;
+                this.viewportTarget = null;
+                viewportMoved = true;
+                viewportSettled = true;
             } else {
-                rightOffset = next;
-                active = true;
+                barSpacing = nextBs;
+                rightOffset = nextRo;
+                this.targetBarSpacing = nextBs;
+                viewportMoved = true;
+            }
+        } else {
+            const tbs = this.targetBarSpacing;
+            if (tbs > 0 && Math.abs(barSpacing - tbs) > tbs * 1e-3) {
+                barSpacing = clampBarSpacing(easeToward(barSpacing, tbs, dtMs, this.animZoom.tau));
+                rightOffset = this.anchoredRightOffset(barSpacing);
+                viewportMoved = true;
+            } else if (tbs > 0 && barSpacing !== tbs) {
+                barSpacing = tbs;
+                rightOffset = this.anchoredRightOffset(barSpacing);
+                viewportMoved = true;
+                viewportSettled = true;
+            }
+
+            const stopVel = FLING_STOP_PX / Math.max(1e-6, barSpacing * this.coords.spacingScale); // zoom-invariant stop point
+            if (Math.abs(this.panVelocity) > stopVel) {
+                rightOffset += this.panVelocity * dtMs;
+                const tau = this.animPan.tau; // 0 (switched off mid-fling) ⇒ the glide ends this frame
+                this.panVelocity = tau > 0 ? this.panVelocity * Math.exp(-dtMs / tau) : 0;
+                if (Math.abs(this.panVelocity) <= stopVel) {
+                    this.panVelocity = 0;
+                    viewportSettled = true;
+                }
+                viewportMoved = true;
+            }
+
+            // Scroll-to-latest glide: ease rightOffset toward the target margin at constant zoom.
+            if (this.scrollTargetRO != null) {
+                const target = this.scrollTargetRO;
+                const next = easeToward(rightOffset, target, dtMs, this.animScroll.tau);
+                if (Math.abs(next - target) < 1e-3) {
+                    rightOffset = target;
+                    this.scrollTargetRO = null;
+                    viewportSettled = true;
+                } else {
+                    rightOffset = next;
+                }
+                viewportMoved = true;
+            }
+
+            // Smooth pointer drag / coalesced pan target.
+            if (this.dragTargetRO != null) {
+                const target = this.dragTargetRO;
+                const pxPerBar = Math.max(1e-6, barSpacing * this.coords.spacingScale);
+                const stopRo = 0.25 / pxPerBar;
+                if (!this.dragTargetSmooth || !this.animPan.on) {
+                    rightOffset = target;
+                    this.dragTargetRO = null;
+                    viewportMoved = true;
+                    viewportSettled = true;
+                } else {
+                    const next = easeToward(rightOffset, target, dtMs, DRAG_PAN_EASE_MS);
+                    if (Math.abs(next - target) <= stopRo) {
+                        rightOffset = target;
+                        this.dragTargetRO = null;
+                        viewportMoved = true;
+                        viewportSettled = true;
+                    } else {
+                        rightOffset = next;
+                        viewportMoved = true;
+                    }
+                }
             }
         }
 
-        const clamped = this.clampViewport(barSpacing, rightOffset);
-        // The clamp bounds depend on the chart WIDTH, so a resize (splitter drag, layout
-        // change) can strand a target outside the reachable range mid-ease. Snap a target
-        // the clamp rejected onto the bound it chose — otherwise the ease above re-arms
-        // forever: a permanent rAF loop emitting a viewport change every frame and
-        // jittering rightOffset through the zoom anchor until a pointerdown re-aligns it.
-        if (clamped.barSpacing !== barSpacing) this.targetBarSpacing = clamped.barSpacing;
-        if (this.scrollTargetRO != null && clamped.rightOffset !== rightOffset) this.scrollTargetRO = clamped.rightOffset;
-        this.coords.setViewport(clamped);
-        this.computeScales(); // sets pane.scaleTarget (animator active → no snap)
-        if (this.easeScales(dtMs)) active = true;
-        if (this.easeLiveBar(dtMs)) active = true; // glide the forming bar toward the latest tick
-        this.skeletonClockMs += dtMs; // drives the loading-skeleton pulse (harmless when none show)
-        this.paintData();
-        this.renderCrosshairLayer();
-        this.updateLegendValues(); // the animator owns the frame — renderFrame won't run
-        this.emitViewportChange();
-        return active;
+        if (viewportMoved) {
+            const clamped = this.clampViewport(barSpacing, rightOffset);
+            // The clamp bounds depend on the chart WIDTH, so a resize (splitter drag, layout
+            // change) can strand a target outside the reachable range mid-ease. Snap a target
+            // the clamp rejected onto the bound it chose — otherwise the ease above re-arms
+            // forever: a permanent rAF loop emitting a viewport change every frame and
+            // jittering rightOffset through the zoom anchor until a pointerdown re-aligns it.
+            if (clamped.barSpacing !== barSpacing) {
+                this.targetBarSpacing = clamped.barSpacing;
+                if (this.viewportTarget) this.viewportTarget.barSpacing = clamped.barSpacing;
+            }
+            if (this.scrollTargetRO != null && clamped.rightOffset !== rightOffset) this.scrollTargetRO = clamped.rightOffset;
+            if (this.viewportTarget && clamped.rightOffset !== rightOffset) this.viewportTarget.rightOffset = clamped.rightOffset;
+            if (this.dragTargetRO != null && clamped.rightOffset !== rightOffset) this.dragTargetRO = clamped.rightOffset;
+            this.coords.setViewport(clamped);
+        }
+        if (viewportMoved || viewportSettled || this.pendingDataPaint || this.dragScaleActive) {
+            this.computeScales(); // sets pane.scaleTarget (animator active → no snap)
+        }
+        const scaleHadGap = this.hasUnsettledScales();
+        const scaleActive = this.easeScales(dtMs);
+        const liveHadGap = this.hasUnsettledLiveBar();
+        const liveActive = this.easeLiveBar(dtMs); // glide the forming bar toward the latest tick
+        const crosshairActive = this.advanceCrosshair(dtMs);
+        if (this.pendingCrosshairEmit) {
+            const p = this.pendingCrosshairEmit;
+            this.pendingCrosshairEmit = null;
+            this.emitCrosshairReadout(p.x, p.y, p.inData);
+        }
+        const dataDirty = viewportMoved || viewportSettled || scaleActive || scaleHadGap || liveActive || liveHadGap || this.pendingDataPaint || !crosshairActive;
+        if (dataDirty) {
+            this.skeletonClockMs += dtMs; // drives the loading-skeleton pulse (harmless when none show)
+            this.paintData();
+            this.renderCrosshairLayer();
+            this.updateLegendValues(); // the animator owns the frame — renderFrame won't run
+            if (viewportMoved || viewportSettled || this.pendingViewportEmit || !crosshairActive) {
+                this.pendingViewportEmit = false;
+                this.emitViewportChange();
+            }
+        } else if (this.pendingChromePaint) {
+            this.pendingChromePaint = false;
+            this.chrome.prepare(this.scene, this.coords, this.theme);
+            this.chrome.render(this.scene, this.coords, this.theme, this.axisSurface());
+            this.priceAlertsOverlay?.render(this.scene, this.coords, this.rightAxisW);
+            this.trackMarkPopover();
+            this.renderCrosshairLayer();
+        } else {
+            this.renderCrosshairLayer();
+        }
+        if (!this.dragPointerDown && !scaleActive) this.dragScaleActive = false;
+        const viewportStillMoving =
+            this.viewportTarget !== null ||
+            this.scrollTargetRO !== null ||
+            this.dragTargetRO !== null ||
+            Math.abs(this.panVelocity) > FLING_STOP_PX / Math.max(1e-6, this.coords.pxPerBar()) ||
+            (this.targetBarSpacing > 0 && this.coords.getViewport().barSpacing !== this.targetBarSpacing);
+        return viewportStillMoving || scaleActive || liveActive || crosshairActive;
     }
 
     /** Ease each pane's rendered scale toward its autoscale target (snap within epsilon).
@@ -2876,8 +3249,9 @@ export class NativeRenderer implements IChartRenderer {
      *  through Math.log), not a non-linear jump. */
     private easeScales(dtMs: number): boolean {
         let moving = false;
-        const tau = this.animAutoscale.tau; // 0 ⇒ every window snaps to its target this frame
+        const autoTau = this.animAutoscale.tau; // 0 ⇒ every window snaps to its target this frame
         for (const pane of this.scene.panes.values()) {
+            const tau = this.dragScaleActive && pane.manualScale ? DRAG_PAN_EASE_MS : autoTau;
             const t = pane.scaleTarget;
             const s = pane.scale;
             if (t.log && s.min > 0 && t.min > 0) {
@@ -2907,6 +3281,7 @@ export class NativeRenderer implements IChartRenderer {
         }
         // Merged (own-scale) indicator windows glide the same way (always linear).
         for (const sl of this.scene.indicatorScales.values()) {
+            const tau = this.dragScaleActive && sl.manualScale ? DRAG_PAN_EASE_MS : autoTau;
             const t = sl.scaleTarget;
             const s = sl.scale;
             const span = Math.max(1e-9, Math.abs(t.max - t.min));
@@ -2931,7 +3306,11 @@ export class NativeRenderer implements IChartRenderer {
 
     private handlePointerMove(x: number | null, y: number | null): void {
         if (x === null || y === null || this.coords.barCount === 0) {
+            this.pendingCrosshairEmit = null;
             this.scene.crosshair = null;
+            this.crosshairAnimX = null;
+            this.crosshairAnimY = null;
+            this.crosshairAlpha = 1;
             this.hoverSeparatorY = null;
             this.lastPointer = null;
             // A touch release also lands here (no resting pointer): a fan a tap opened must survive it.
@@ -2944,17 +3323,39 @@ export class NativeRenderer implements IChartRenderer {
             return;
         }
         const inData = x >= 0 && y >= 0 && x <= this.coords.width && y <= this.coords.height;
+        const entering = inData && this.scene.crosshair === null;
         this.scene.crosshair = inData ? { x, y } : null;
         this.lastPointer = inData ? { x, y } : null;
+        if (inData && this.crosshairAnimated() && this.coords.width > 0) {
+            const targetX = this.coords.logicalToX(Math.round(this.coords.xToLogical(x)));
+            if (this.dragPointerDown || entering || this.crosshairAnimX === null || this.crosshairAnimY === null) {
+                this.crosshairAnimX = targetX;
+                this.crosshairAnimY = y;
+                this.crosshairAlpha = entering ? 0.25 : 1;
+            }
+            this.animator?.start();
+        } else {
+            this.crosshairAnimX = null;
+            this.crosshairAnimY = null;
+            this.crosshairAlpha = 1;
+        }
         // The separator spans data + gutter, so its hover highlight tracks the full width (not just
         // the data area) — the divider stays a visible, grabbable handle over the scale too.
-        this.hoverSeparatorY = x >= 0 && y >= 0 && y <= this.coords.height ? this.separatorHoverY(y) : null;
+        this.hoverSeparatorY = !this.dragPointerDown && x >= 0 && y >= 0 && y <= this.coords.height ? this.separatorHoverY(y) : null;
+        if (this.dragPointerDown && this.animator?.active) {
+            // Coalesce crosshair DOM readouts/syncs to the rendered Animator frame during drags.
+            this.pendingCrosshairEmit = { x, y, inData };
+            return;
+        }
         // Cursor tier: repaint only the crosshair overlay, not the data layer.
         this.scheduler.invalidate(InvalidateLevel.Cursor);
         // A multi-group mark stack fans out while the pointer is over it (or over the gaps of its fan).
         this.setMarksExpanded(inData ? this.chrome.markStackAt(x, y) : null);
         this.setMarkHover(inData ? (this.chrome.markGlyphAt(x, y)?.cluster.key ?? null) : null);
+        this.emitCrosshairReadout(x, y, inData);
+    }
 
+    private emitCrosshairReadout(x: number, y: number, inData: boolean): void {
         // Only report a time/value when the cursor is over a real bar (not the
         // right-offset whitespace) — matches LWC emitting null off any data point.
         const logical = Math.round(this.coords.xToLogical(x));
@@ -3134,11 +3535,11 @@ export class NativeRenderer implements IChartRenderer {
     }
 
     /** Rescale the grabbed scale around its center by the total drag (down ⇒ zoom out). */
-    private priceScaleBy(dyTotal: number): void {
+    private priceScaleBy(dyTotal: number, smooth = false): void {
         const holder = this.scaleDragHolder;
         const start = this.scaleDragStart;
         if (!holder || !start) return;
-        this.setManualScale(holder, rescaleAround(start, Math.exp(dyTotal * PRICE_SCALE_K)));
+        this.setManualScale(holder, rescaleAround(start, Math.exp(dyTotal * PRICE_SCALE_K)), smooth);
     }
 
     private applyFreePan(value: unknown): void {
@@ -3172,11 +3573,11 @@ export class NativeRenderer implements IChartRenderer {
     }
 
     /** Pan the grabbed pane's price window by the total drag (down ⇒ show lower prices). */
-    private pricePanBy(dyTotal: number): void {
+    private pricePanBy(dyTotal: number, smooth = false): void {
         const holder = this.scaleDragHolder;
         const start = this.scaleDragStart;
         if (!holder || !start) return;
-        this.setManualScale(holder, shiftScale(start, dyTotal, this.scaleDragHeight));
+        this.setManualScale(holder, shiftScale(start, dyTotal, this.scaleDragHeight), smooth);
     }
 
     /** Double-click the price axis → drop manual mode for that scale (autoscale resumes). */
@@ -3185,7 +3586,8 @@ export class NativeRenderer implements IChartRenderer {
         if (!res) return;
         res.holder.manualScale = null;
         this.axisScaleButtons?.reposition(); // relight the A chip under a still cursor
-        this.scheduler.invalidate(InvalidateLevel.Full);
+        if (this.animAutoscale.on && this.coords.barCount > 0) this.animator?.start();
+        else this.scheduler.invalidate(InvalidateLevel.Full);
     }
 
     /**
@@ -3214,11 +3616,17 @@ export class NativeRenderer implements IChartRenderer {
         this.emitViewportChange();
     }
 
-    private setManualScale(holder: ScaleHolder, scale: PriceScale): void {
+    private setManualScale(holder: ScaleHolder, scale: PriceScale, smooth = false): void {
         holder.manualScale = scale;
-        holder.scale = { ...scale };
-        holder.scaleTarget = { ...scale };
+        holder.scaleTarget = scale;
         holder.initialized = true;
+        if (smooth && this.animPan.on && this.animator) {
+            this.dragScaleActive = true;
+            this.animator.start();
+            return;
+        }
+        this.dragScaleActive = false;
+        holder.scale = { ...scale };
         this.scheduler.invalidate(InvalidateLevel.Full);
     }
 
@@ -3602,9 +4010,13 @@ export class NativeRenderer implements IChartRenderer {
         // (cheap) so it stays aligned after a pan/zoom/value change.
         // While a gesture animates, the Animator's loop owns the frame (it paints L0+L1
         // + crosshair every tick and picks up live data/scale changes), so a concurrent
-        // Scheduler invalidation (live tick, hover) must NOT also paint — else both run
-        // each frame. The animTick will reflect the change on its next frame.
-        if (this.animator.active) return;
+        // Scheduler invalidation must NOT paint out of band — but record its tier so
+        // animTick never drops a requested Light/Full/Chrome paint.
+        if (this.animator.active) {
+            if (repaintsData(level)) this.pendingDataPaint = true;
+            else if (repaintsChrome(level)) this.pendingChromePaint = true;
+            return;
+        }
         if (repaintsData(level)) {
             this.computeScales();
             this.paintData();
@@ -3615,6 +4027,7 @@ export class NativeRenderer implements IChartRenderer {
             // re-wires the drawing resolvers (three closures over live refs — cheap).
             this.chrome.prepare(this.scene, this.coords, this.theme);
             this.chrome.render(this.scene, this.coords, this.theme, this.axisSurface());
+            this.priceAlertsOverlay?.render(this.scene, this.coords, this.rightAxisW);
             this.trackMarkPopover();
         }
         this.renderCrosshairLayer(); // L2 crosshair
@@ -3628,7 +4041,11 @@ export class NativeRenderer implements IChartRenderer {
 
     /** Repaint the L2 crosshair canvas and keep the `.vela-shade-right` element on the veil it painted. */
     private renderCrosshairLayer(): void {
-        this.crosshairLayer.render(this.scene, this.coords, this.theme, this.hoverSeparatorY, this.externalCrossPx());
+        const visual =
+            this.crosshairAnimated() && this.crosshairAnimX !== null && this.crosshairAnimY !== null
+                ? { x: this.crosshairAnimX, y: this.crosshairAnimY, alpha: this.crosshairAlpha }
+                : undefined;
+        this.crosshairLayer.render(this.scene, this.coords, this.theme, this.hoverSeparatorY, this.externalCrossPx(), visual);
         this.syncShadeRight();
     }
 
@@ -3774,10 +4191,13 @@ export class NativeRenderer implements IChartRenderer {
         this.backdropRenderer.render(this.scene, this.coords, this.theme, gridAlpha); // L-2, under every layer canvas
         this.backend.render(this.scene, this.coords, this.theme);
         this.chrome.render(this.scene, this.coords, this.theme, this.axisSurface());
+        this.priceAlertsOverlay?.render(this.scene, this.coords, this.rightAxisW);
         this.trackMarkPopover();
         this.userDrawings?.render(); // L1.5 — above Pine drawings, below the crosshair
 
         if (easeLive && liveActual) this.bars[li] = liveActual; // restore the true forming bar
+        this.pendingDataPaint = false;
+        this.pendingChromePaint = false;
         this.paintedData = true; // scales are real from here on — the chrome-only tier may run
     }
 
@@ -3940,8 +4360,10 @@ export class NativeRenderer implements IChartRenderer {
             // verbatim and skip autoscale entirely for this pane.
             if (pane.manualScale) {
                 pane.scaleTarget = pane.manualScale;
-                pane.scale = { ...pane.manualScale };
-                pane.initialized = true;
+                if (!animating || !pane.initialized || !this.dragScaleActive) {
+                    pane.scale = { ...pane.manualScale };
+                    pane.initialized = true;
+                }
                 continue;
             }
             const models = this.scene.indicatorsForPane(pane.id);
@@ -4030,8 +4452,10 @@ export class NativeRenderer implements IChartRenderer {
                 const sl = this.scene.ensureIndicatorScale(model.id, pane.scaleTarget);
                 if (sl.manualScale) {
                     sl.scaleTarget = sl.manualScale;
-                    sl.scale = { ...sl.manualScale };
-                    sl.initialized = true;
+                    if (!animating || !sl.initialized || !this.dragScaleActive) {
+                        sl.scale = { ...sl.manualScale };
+                        sl.initialized = true;
+                    }
                     continue;
                 }
                 const mdr = this.chrome.paneDrawingsRange([model], this.scene, false, vr);
@@ -4346,7 +4770,8 @@ export class NativeRenderer implements IChartRenderer {
         const pane = this.scene.panes.get(paneId);
         if (!pane) return;
         pane.manualScale = pane.manualScale == null ? { ...pane.scale } : null;
-        this.scheduler?.invalidate(InvalidateLevel.Full);
+        if (pane.manualScale == null && this.animAutoscale.on && this.coords.barCount > 0) this.animator?.start();
+        else this.scheduler?.invalidate(InvalidateLevel.Full);
     }
 
     /** Set one pane's axis mode. The price pane routes to the scene-level setting (persisted +
@@ -4359,6 +4784,7 @@ export class NativeRenderer implements IChartRenderer {
             p.scaleMode = mode;
         }
         this.scheduler?.invalidate(InvalidateLevel.Full);
+        if (paneId === PRICE_PANE_ID) for (const cb of this.configChangedCbs) cb();
     }
 
     /** Set one pane's logarithmic flag; the price pane routes to the scene-level flag.
@@ -4376,6 +4802,7 @@ export class NativeRenderer implements IChartRenderer {
         }
         if (pane?.manualScale) pane.manualScale.log = log;
         this.scheduler?.invalidate(InvalidateLevel.Full);
+        if (paneId === PRICE_PANE_ID) for (const cb of this.configChangedCbs) cb();
     }
 
     /** Flip one pane's axis (high at the bottom). The price pane routes to the scene-level flag
@@ -4388,6 +4815,7 @@ export class NativeRenderer implements IChartRenderer {
             p.invert = invert;
         }
         this.scheduler?.invalidate(InvalidateLevel.Full);
+        if (paneId === PRICE_PANE_ID) for (const cb of this.configChangedCbs) cb();
     }
 
     /** Stamp each pane's current inversion onto the live scale objects that {@link CoordinateSystem}
@@ -4458,6 +4886,7 @@ export class NativeRenderer implements IChartRenderer {
             this.inputsUI?.reposition();
             this.paneControls?.reposition();
             this.axisScaleButtons?.reposition();
+            this.priceAlertsOverlay?.render(this.scene, this.coords, this.rightAxisW);
             this.repositionScrollButton();
             this.positionAttribution();
             this.publishPricePaneBounds();
@@ -4478,6 +4907,7 @@ export class NativeRenderer implements IChartRenderer {
         this.inputsUI?.reposition(); // keep each pane's legend pinned to its pane top
         this.paneControls?.reposition();
         this.axisScaleButtons?.reposition();
+        this.priceAlertsOverlay?.render(this.scene, this.coords, this.rightAxisW);
         this.repositionScrollButton();
         this.positionAttribution(); // the mark follows the lowest open pane's bottom edge
         this.publishPricePaneBounds();
@@ -4660,9 +5090,15 @@ export class NativeRenderer implements IChartRenderer {
         this.scene.crosshair = null;
         this.layoutPanes();
         this.userDrawings?.onResize(); // dismiss the settings popup on a resize
-        if (!this.didInitialFit && this.coords.barCount > 0) {
-            this.fitContent();
-            this.didInitialFit = true;
+        if (this.coords.barCount > 0) {
+            if (this.pendingVisibleRange) {
+                const pending = this.pendingVisibleRange;
+                this.pendingVisibleRange = null;
+                this.setVisibleRange(pending.range, pending.opts);
+            } else if (!this.didInitialFit) {
+                this.fitContent();
+                this.didInitialFit = true;
+            }
         }
         if (this.animator.active) {
             // The width/height assignments above just CLEARED every canvas, and renderFrame
@@ -4679,7 +5115,13 @@ export class NativeRenderer implements IChartRenderer {
     }
 
     private applyBackground(): void {
-        this.wrapper.style.background = this.theme.background;
+        const cStyle = this.scene.style.canvas;
+        if (cStyle.backgroundType === 'gradient') {
+            const bottom = cStyle.backgroundSecondary ?? defaultSecondaryBackground(this.theme.background);
+            this.wrapper.style.background = `linear-gradient(180deg, ${this.theme.background}, ${bottom})`;
+        } else {
+            this.wrapper.style.background = this.theme.background;
+        }
     }
 }
 

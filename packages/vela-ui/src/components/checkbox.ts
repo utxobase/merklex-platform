@@ -100,9 +100,10 @@ const injectStyles = defineStyles(
                 cursor: pointer;
                 line-height: 0;
                 transition:
-                    background ${t.dur.fast} ease,
-                    border-color ${t.dur.fast} ease,
-                    color ${t.dur.fast} ease;
+                    background ${t.dur.fast} ${t.ease},
+                    border-color ${t.dur.fast} ${t.ease},
+                    color ${t.dur.fast} ${t.ease},
+                    transform ${t.dur.fast} ${t.ease};
 
                 &:where(:not([hidden])) {
                     display: inline-flex;
@@ -120,6 +121,9 @@ const injectStyles = defineStyles(
                 }
                 &:hover {
                     border-color: ${t.fg.muted};
+                }
+                &:not(:disabled):active {
+                    transform: scale(0.92);
                 }
                 &[data-focus-visible] {
                     outline: 2px solid ${t.focus};

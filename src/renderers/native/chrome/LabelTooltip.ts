@@ -38,7 +38,7 @@ export class LabelTooltip {
     }
 
     private readonly onMove = (e: PointerEvent): void => {
-        if (e.pointerType !== 'mouse') return; // a tap has no hover to follow (see chrome-tooltip)
+        if (e.pointerType !== 'mouse' || (e.buttons ?? 0) !== 0) return; // a tap has no hover to follow (see chrome-tooltip)
         const rect = this.plot.getBoundingClientRect();
         const x = e.clientX - rect.left;
         const y = e.clientY - rect.top;

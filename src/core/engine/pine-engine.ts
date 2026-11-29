@@ -205,6 +205,32 @@ class PineExprParser {
     }
 }
 
+/**
+ * Return the first comma-delimited argument while respecting quoted strings and nested
+ * calls/array literals. The compact Pine engine only evaluates the expression being
+ * plotted; style and configuration arguments are read separately, so they must not
+ * prevent an otherwise useful script from compiling.
+ */
+function firstPineArgument(source: string): string {
+    let quote = '';
+    let depth = 0;
+    for (let i = 0; i < source.length; i++) {
+        const ch = source[i]!;
+        if (quote) {
+            if (ch === quote && source[i - 1] !== '\\') quote = '';
+            continue;
+        }
+        if (ch === '"' || ch === "'") {
+            quote = ch;
+            continue;
+        }
+        if (ch === '(' || ch === '[' || ch === '{') depth += 1;
+        else if (ch === ')' || ch === ']' || ch === '}') depth = Math.max(0, depth - 1);
+        else if (ch === ',' && depth === 0) return source.slice(0, i).trim();
+    }
+    return source.trim();
+}
+
 export function parsePineScript(source: string): PineProgram {
     const prog: PineProgram = {
         title: 'Pine Script',
@@ -259,14 +285,27 @@ export function parsePineScript(source: string): PineProgram {
         const inputMatch = /^([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*input(?:\.(?:int|float|string|source|bool))?\s*\((.*)\)$/i.exec(line);
         if (inputMatch) {
             const varName = inputMatch[1]!;
-            const parser = new PineExprParser(`input(${inputMatch[2]})`);
-            const call = parser.parse() as { t: 'call'; args: PineNode[] };
-            const defValNode = call.args[0];
+            // `options=[...]`, `group=...` and similar UI-only arguments are valid Pine,
+            // but are deliberately outside this small evaluator. Parse only the default
+            // value; the rest remains available to TradingView/full Pine engines.
+            let defValNode: PineNode | undefined;
+            try {
+                defValNode = new PineExprParser(firstPineArgument(inputMatch[2]!)).parse();
+            } catch {
+                // An unsupported default is still a valid input declaration. It does not
+                // affect the supported plots, so retain a conventional numeric fallback.
+            }
             let defval = 14;
             if (defValNode && defValNode.t === 'num') defval = defValNode.v;
             let title = varName;
-            if (call.args[1] && (call.args[1].t === 'str' || call.args[1].t === 'ref')) {
-                title = 'v' in call.args[1] ? String(call.args[1].v) : call.args[1].name;
+            const inputArgs = inputMatch[2]!.slice(firstPineArgument(inputMatch[2]!).length).replace(/^\s*,\s*/, '');
+            if (inputArgs) {
+                try {
+                    const titleNode = new PineExprParser(firstPineArgument(inputArgs)).parse();
+                    if (titleNode.t === 'str' || titleNode.t === 'ref') title = 'v' in titleNode ? String(titleNode.v) : titleNode.name;
+                } catch {
+                    // Keep the variable name if a non-standard title expression is used.
+                }
             }
 
             prog.inputs.push({
@@ -296,20 +335,28 @@ export function parsePineScript(source: string): PineProgram {
         // plot(...) declaration: e.g. `plot(ta.sma(close, fast), "SMA", color=color.blue, linewidth=2)`
         const plotMatch = /^plot\s*\((.*)\)$/i.exec(line);
         if (plotMatch) {
-            const parser = new PineExprParser(`plot(${plotMatch[1]})`);
-            const call = parser.parse() as { t: 'call'; args: PineNode[] };
-            const expr = call.args[0] ?? { t: 'num', v: 0 };
+            // Parse only the plotted expression. Pine's visual options can include color
+            // constructors, arrays and other features the evaluator does not execute.
+            const expr = new PineExprParser(firstPineArgument(plotMatch[1]!)).parse();
             let title = `Plot ${prog.plots.length + 1}`;
             let color = ACCENT;
             let width = 2;
             let kind: LineLikeKind = 'line';
 
-            if (call.args[1] && call.args[1].t === 'str') {
-                title = call.args[1].v;
+            const plotArgs = plotMatch[1]!.slice(firstPineArgument(plotMatch[1]!).length).replace(/^\s*,\s*/, '');
+            if (plotArgs) {
+                try {
+                    const titleNode = new PineExprParser(firstPineArgument(plotArgs)).parse();
+                    if (titleNode.t === 'str') title = titleNode.v;
+                } catch {
+                    // A named title is handled by the raw-argument match below.
+                }
             }
 
             const rawArgs = plotMatch[1]!;
-            const colorMatch = /color\s*=\s*([a-zA-Z0-9_.]+)/i.exec(rawArgs);
+            const namedTitle = /title\s*=\s*(["'])(.*?)\1/i.exec(rawArgs);
+            if (namedTitle) title = namedTitle[2]!;
+            const colorMatch = /color\s*=\s*(?:color\.new\(\s*)?(#[0-9a-fA-F]{3,8}|color\.[a-zA-Z]+)/i.exec(rawArgs);
             if (colorMatch) {
                 const c = colorMatch[1]!.toLowerCase();
                 color = COLOR_MAP[c] ?? (c.startsWith('#') ? c : color);
@@ -555,171 +602,188 @@ export class PineScriptEngine implements ScriptingEngine {
     execute(req: ExecutionRequest, handlers: ExecutionHandlers): ExecutionSession {
         const prog = req.prepared.token as PineProgram;
         const instanceId = req.prepared.meta.title;
-        const bars = req.getBars?.() ?? req.bars;
-        const n = bars.length;
         const values: Record<string, InputValue> = {
             ...Object.fromEntries(prog.inputs.map((i) => [i.key, i.defval])),
             ...req.inputs,
         };
+        let deferred = req.historyState === 'backfill';
+        let stopped = false;
 
-        // Context scope for values
-        const scope = new Map<string, Series | number>();
+        const run = (): void => {
+            if (stopped) return;
+            const bars = req.getBars?.() ?? req.bars;
+            const n = bars.length;
 
-        // Built-in bar series
-        scope.set('open', bars.map((b: OHLCV) => b.open));
-        scope.set('high', bars.map((b: OHLCV) => b.high));
-        scope.set('low', bars.map((b: OHLCV) => b.low));
-        scope.set('close', bars.map((b: OHLCV) => b.close));
-        scope.set('volume', bars.map((b: OHLCV) => b.volume ?? 0));
-        scope.set('hl2', bars.map((b: OHLCV) => (b.high + b.low) / 2));
-        scope.set('hlc3', bars.map((b: OHLCV) => (b.high + b.low + b.close) / 3));
-        scope.set('ohlc4', bars.map((b: OHLCV) => (b.open + b.high + b.low + b.close) / 4));
+            // Context scope for values
+            const scope = new Map<string, Series | number>();
 
-        // Resolved inputs
-        for (const input of req.prepared.inputs) {
-            const val = values[input.key] ?? input.defval;
-            scope.set(input.key, typeof val === 'number' ? val : Number(val));
-        }
+            // Built-in bar series
+            scope.set('open', bars.map((b: OHLCV) => b.open));
+            scope.set('high', bars.map((b: OHLCV) => b.high));
+            scope.set('low', bars.map((b: OHLCV) => b.low));
+            scope.set('close', bars.map((b: OHLCV) => b.close));
+            scope.set('volume', bars.map((b: OHLCV) => b.volume ?? 0));
+            scope.set('hl2', bars.map((b: OHLCV) => (b.high + b.low) / 2));
+            scope.set('hlc3', bars.map((b: OHLCV) => (b.high + b.low + b.close) / 3));
+            scope.set('ohlc4', bars.map((b: OHLCV) => (b.open + b.high + b.low + b.close) / 4));
 
-        // Evaluator
-        const evalNode = (node: PineNode): Series | number => {
-            switch (node.t) {
-                case 'num':
-                    return node.v;
-                case 'str':
-                    return COLOR_MAP[node.v] ? 0 : 0;
-                case 'ref': {
-                    const mappedColor = COLOR_MAP[node.name.toLowerCase()];
-                    if (mappedColor) return 0;
-                    const val = scope.get(node.name) ?? scope.get(node.name.toLowerCase());
-                    if (val !== undefined) return val;
-                    return 0;
-                }
-                case 'bin': {
-                    const l = evalNode(node.l);
-                    const r = evalNode(node.r);
-                    const res: Series = new Array(n);
-                    for (let i = 0; i < n; i++) {
-                        const lv = at(l, i);
-                        const rv = at(r, i);
-                        if (lv == null || rv == null) {
-                            res[i] = null;
-                            continue;
-                        }
-                        switch (node.op) {
-                            case '+': res[i] = lv + rv; break;
-                            case '-': res[i] = lv - rv; break;
-                            case '*': res[i] = lv * rv; break;
-                            case '/': res[i] = rv === 0 ? null : lv / rv; break;
-                            case '>': res[i] = lv > rv ? 1 : 0; break;
-                            case '<': res[i] = lv < rv ? 1 : 0; break;
-                            case '>=': res[i] = lv >= rv ? 1 : 0; break;
-                            case '<=': res[i] = lv <= rv ? 1 : 0; break;
-                            case '==': res[i] = lv === rv ? 1 : 0; break;
-                            case '!=': res[i] = lv !== rv ? 1 : 0; break;
-                        }
-                    }
-                    return res;
-                }
-                case 'ternary': {
-                    const cond = evalNode(node.cond);
-                    const thenVal = evalNode(node.thenBranch);
-                    const elseVal = evalNode(node.elseBranch);
-                    const res: Series = new Array(n);
-                    for (let i = 0; i < n; i++) {
-                        const c = at(cond, i);
-                        res[i] = c ? at(thenVal, i) : at(elseVal, i);
-                    }
-                    return res;
-                }
-                case 'call': {
-                    const fn = node.name.replace(/^ta\./, '').replace(/^math\./, '');
-                    const arg0 = node.args[0] ? evalNode(node.args[0]) : 0;
-                    const arg0Series: Series = typeof arg0 === 'number' ? new Array(n).fill(arg0) : arg0;
-
-                    if (fn === 'sma') {
-                        const len = Math.max(1, Math.round(Number(node.args[1] ? evalNode(node.args[1]) : 14)));
-                        return sma(arg0Series, len);
-                    }
-                    if (fn === 'ema') {
-                        const len = Math.max(1, Math.round(Number(node.args[1] ? evalNode(node.args[1]) : 14)));
-                        return ema(arg0Series, len);
-                    }
-                    if (fn === 'rsi') {
-                        const len = Math.max(1, Math.round(Number(node.args[1] ? evalNode(node.args[1]) : 14)));
-                        return rsi(arg0Series, len);
-                    }
-                    if (fn === 'stdev') {
-                        const len = Math.max(1, Math.round(Number(node.args[1] ? evalNode(node.args[1]) : 14)));
-                        return stdev(arg0Series, len);
-                    }
-                    if (fn === 'atr') {
-                        const len = Math.max(1, Math.round(Number(node.args[0] ? evalNode(node.args[0]) : 14)));
-                        return atr(bars, len);
-                    }
-                    if (fn === 'highest') {
-                        const len = Math.max(1, Math.round(Number(node.args[1] ? evalNode(node.args[1]) : 14)));
-                        return highest(arg0Series, len);
-                    }
-                    if (fn === 'lowest') {
-                        const len = Math.max(1, Math.round(Number(node.args[1] ? evalNode(node.args[1]) : 14)));
-                        return lowest(arg0Series, len);
-                    }
-                    if (fn === 'abs') {
-                        return arg0Series.map((v) => (v != null ? Math.abs(v) : null));
-                    }
-                    return arg0Series;
-                }
+            // Resolved inputs
+            for (const input of req.prepared.inputs) {
+                const val = values[input.key] ?? input.defval;
+                scope.set(input.key, typeof val === 'number' ? val : Number(val));
             }
-        };
 
-        // Evaluate variable assignments
-        for (const assign of prog.assignments) {
-            scope.set(assign.name, evalNode(assign.expr));
-        }
+            // Evaluator
+            const evalNode = (node: PineNode): Series | number => {
+                switch (node.t) {
+                    case 'num':
+                        return node.v;
+                    case 'str':
+                        return COLOR_MAP[node.v] ? 0 : 0;
+                    case 'ref': {
+                        const mappedColor = COLOR_MAP[node.name.toLowerCase()];
+                        if (mappedColor) return 0;
+                        const val = scope.get(node.name) ?? scope.get(node.name.toLowerCase());
+                        if (val !== undefined) return val;
+                        return 0;
+                    }
+                    case 'bin': {
+                        const l = evalNode(node.l);
+                        const r = evalNode(node.r);
+                        const res: Series = new Array(n);
+                        for (let i = 0; i < n; i++) {
+                            const lv = at(l, i);
+                            const rv = at(r, i);
+                            if (lv == null || rv == null) {
+                                res[i] = null;
+                                continue;
+                            }
+                            switch (node.op) {
+                                case '+': res[i] = lv + rv; break;
+                                case '-': res[i] = lv - rv; break;
+                                case '*': res[i] = lv * rv; break;
+                                case '/': res[i] = rv === 0 ? null : lv / rv; break;
+                                case '>': res[i] = lv > rv ? 1 : 0; break;
+                                case '<': res[i] = lv < rv ? 1 : 0; break;
+                                case '>=': res[i] = lv >= rv ? 1 : 0; break;
+                                case '<=': res[i] = lv <= rv ? 1 : 0; break;
+                                case '==': res[i] = lv === rv ? 1 : 0; break;
+                                case '!=': res[i] = lv !== rv ? 1 : 0; break;
+                            }
+                        }
+                        return res;
+                    }
+                    case 'ternary': {
+                        const cond = evalNode(node.cond);
+                        const thenVal = evalNode(node.thenBranch);
+                        const elseVal = evalNode(node.elseBranch);
+                        const res: Series = new Array(n);
+                        for (let i = 0; i < n; i++) {
+                            const c = at(cond, i);
+                            res[i] = c ? at(thenVal, i) : at(elseVal, i);
+                        }
+                        return res;
+                    }
+                    case 'call': {
+                        const fn = node.name.replace(/^ta\./, '').replace(/^math\./, '');
+                        const arg0 = node.args[0] ? evalNode(node.args[0]) : 0;
+                        const arg0Series: Series = typeof arg0 === 'number' ? new Array(n).fill(arg0) : arg0;
 
-        // Generate line series for each plot
-        const series: LineLikeSeries[] = prog.plots.map((plot, ordinal) => {
-            const rawSeries = evalNode(plot.expr);
-            const sVal: Series = typeof rawSeries === 'number' ? new Array(n).fill(rawSeries) : rawSeries;
-            const points = bars.map((b: OHLCV, i: number) => ({ time: b.time, value: sVal[i] ?? null }));
-            const fallbackColor = CATEGORICAL[ordinal % CATEGORICAL.length] ?? ACCENT;
-
-            return {
-                id: stableSeriesId({ instanceId, kind: plot.kind, title: plot.title, ordinal }),
-                title: plot.title,
-                paneId: '',
-                kind: plot.kind,
-                points,
-                style: {
-                    color: plot.color ?? fallbackColor,
-                    width: plot.width,
-                    lineStyle: 'solid',
-                },
+                        if (fn === 'sma') {
+                            const len = Math.max(1, Math.round(Number(node.args[1] ? evalNode(node.args[1]) : 14)));
+                            return sma(arg0Series, len);
+                        }
+                        if (fn === 'ema') {
+                            const len = Math.max(1, Math.round(Number(node.args[1] ? evalNode(node.args[1]) : 14)));
+                            return ema(arg0Series, len);
+                        }
+                        if (fn === 'rsi') {
+                            const len = Math.max(1, Math.round(Number(node.args[1] ? evalNode(node.args[1]) : 14)));
+                            return rsi(arg0Series, len);
+                        }
+                        if (fn === 'stdev') {
+                            const len = Math.max(1, Math.round(Number(node.args[1] ? evalNode(node.args[1]) : 14)));
+                            return stdev(arg0Series, len);
+                        }
+                        if (fn === 'atr') {
+                            const len = Math.max(1, Math.round(Number(node.args[0] ? evalNode(node.args[0]) : 14)));
+                            return atr(bars, len);
+                        }
+                        if (fn === 'highest') {
+                            const len = Math.max(1, Math.round(Number(node.args[1] ? evalNode(node.args[1]) : 14)));
+                            return highest(arg0Series, len);
+                        }
+                        if (fn === 'lowest') {
+                            const len = Math.max(1, Math.round(Number(node.args[1] ? evalNode(node.args[1]) : 14)));
+                            return lowest(arg0Series, len);
+                        }
+                        if (fn === 'abs') {
+                            return arg0Series.map((v) => (v != null ? Math.abs(v) : null));
+                        }
+                        return arg0Series;
+                    }
+                }
             };
-        });
 
-        const model: IndicatorModel = {
-            id: instanceId,
-            title: prog.title,
-            overlay: prog.overlay,
-            paneHint: prog.overlay ? 'price' : 'new',
-            series,
-            fills: [],
-            backgrounds: [],
-            priceLines: [],
-            inputs: prog.inputs,
-            inputValues: values,
+            // Evaluate variable assignments
+            for (const assign of prog.assignments) {
+                scope.set(assign.name, evalNode(assign.expr));
+            }
+
+            // Generate line series for each plot
+            const series: LineLikeSeries[] = prog.plots.map((plot, ordinal) => {
+                const rawSeries = evalNode(plot.expr);
+                const sVal: Series = typeof rawSeries === 'number' ? new Array(n).fill(rawSeries) : rawSeries;
+                const points = bars.map((b: OHLCV, i: number) => ({ time: b.time, value: sVal[i] ?? null }));
+                const fallbackColor = CATEGORICAL[ordinal % CATEGORICAL.length] ?? ACCENT;
+
+                return {
+                    id: stableSeriesId({ instanceId, kind: plot.kind, title: plot.title, ordinal }),
+                    title: plot.title,
+                    paneId: '',
+                    kind: plot.kind,
+                    points,
+                    style: {
+                        color: plot.color ?? fallbackColor,
+                        width: plot.width,
+                        lineStyle: 'solid',
+                    },
+                };
+            });
+
+            const model: IndicatorModel = {
+                id: instanceId,
+                title: prog.title,
+                overlay: prog.overlay,
+                paneHint: prog.overlay ? 'price' : 'new',
+                series,
+                fills: [],
+                backgrounds: [],
+                priceLines: [],
+                inputs: prog.inputs,
+                inputValues: values,
+            };
+
+            handlers.onModel(model);
+            handlers.onDone?.();
         };
 
-        handlers.onModel(model);
-        handlers.onDone?.();
+        if (!deferred) run();
 
         return {
-            stop: () => undefined,
-            update: () => undefined,
+            stop: () => {
+                stopped = true;
+            },
+            update: (next) => {
+                Object.assign(values, next);
+                if (!deferred) run();
+            },
             setVisibleRange: () => undefined,
-            notifyBars: () => undefined,
+            notifyBars: (reason) => {
+                if (reason === 'backfill') return;
+                if (reason === 'complete') deferred = false;
+                if (!deferred) run();
+            },
         };
     }
 }

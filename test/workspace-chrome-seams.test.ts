@@ -38,6 +38,26 @@ function screenshotChord(ws: VelaWorkspace): boolean {
 }
 
 describe('ctx.topbar', () => {
+    it('opens the custom timeframe entry from the timeframe menu', () => {
+        const { ws, root } = mountWorkspace();
+        root.querySelector<HTMLButtonElement>('#vela-topbar-tf')!.click();
+        const custom = [...document.querySelectorAll<HTMLElement>('[data-slot~="dropdown-menu-item"]')]
+            .find((row) => row.textContent?.includes('Custom'));
+        custom!.click();
+        expect(document.querySelector('.vela-tq-input')).not.toBeNull();
+        ws.destroy();
+    });
+
+    it('lets a custom active timeframe be favorited', () => {
+        const { ws, root } = mountWorkspace();
+        ws.context().setTimeframe('120');
+        root.querySelector<HTMLButtonElement>('#vela-topbar-tf')!.click();
+        const custom = [...document.querySelectorAll<HTMLElement>('[data-slot~="dropdown-menu-item"]')]
+            .find((row) => row.textContent?.includes('2h'))!;
+        expect(custom.querySelector('[data-slot~="dropdown-menu-star"]')).not.toBeNull();
+        ws.destroy();
+    });
+
     it('hides a built-in item with its other entry points, and gives it back', () => {
         const { ws, root } = mountWorkspace();
         const topbar = ws.context().topbar;

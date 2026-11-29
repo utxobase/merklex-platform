@@ -81,7 +81,9 @@ const injectStyles = defineStyles(
                 height: var(--_h);
                 border-radius: 999px;
                 background: color-mix(in srgb, ${t.fg.bright} 15%, transparent);
-                transition: background ${t.dur.med} ease;
+                transition:
+                    background ${t.dur.med} ${t.ease},
+                    transform ${t.dur.fast} ${t.ease};
             }
             [data-slot='switch-thumb'] {
                 position: absolute;
@@ -92,8 +94,8 @@ const injectStyles = defineStyles(
                 border-radius: 50%;
                 background: ${t.fg.onFill};
                 transition:
-                    inset-inline-start ${t.dur.med} ease,
-                    background ${t.dur.med} ease;
+                    inset-inline-start ${t.dur.med} ${t.ease},
+                    background ${t.dur.med} ${t.ease};
             }
             [data-slot='switch'][data-focus-visible] [data-slot='switch-control'] {
                 outline: 2px solid ${t.focus};
@@ -111,6 +113,9 @@ const injectStyles = defineStyles(
             }
             [data-slot='switch'][data-variant='destructive'][data-state='checked'] [data-slot='switch-thumb'] {
                 background: ${t.fg.onFill};
+            }
+            [data-slot='switch']:not([data-disabled]):active [data-slot='switch-control'] {
+                transform: scale(0.94);
             }
         }
     `,

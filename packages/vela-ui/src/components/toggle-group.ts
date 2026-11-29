@@ -16,7 +16,7 @@ import { nextUid, normalizeProps, runMachine, spreadProps, type HandleOf } from 
 export const toggleGroupDef = defineComponent({
     name: 'toggle-group',
     parts: ['root', 'item', 'icon'],
-    settings: { radius: '8px', 'radius-sm': '7px', 'item-radius': t.radius.md, 'item-radius-sm': '5px' },
+    settings: { radius: t.radius.lg, 'radius-sm': t.radius.md, 'item-radius': t.radius.md, 'item-radius-sm': t.radius.sm },
 });
 
 /** `default` = 32px; `sm` = 28px. */
@@ -92,7 +92,8 @@ export const TOGGLE_GROUP_CSS = css`
             -webkit-tap-highlight-color: transparent;
             transition:
                 background ${t.dur.fast} ease,
-                color ${t.dur.fast} ease;
+                color ${t.dur.fast} ease,
+                transform ${t.dur.fast} ${t.ease};
 
             & > [data-slot='toggle-group-icon'] {
                 width: 16px;
@@ -124,6 +125,9 @@ export const TOGGLE_GROUP_CSS = css`
             &:focus-visible {
                 outline: 2px solid ${t.focus};
                 outline-offset: -2px;
+            }
+            &:not([data-disabled]):active {
+                transform: scale(0.96);
             }
         }
         [data-slot='toggle-group'] {

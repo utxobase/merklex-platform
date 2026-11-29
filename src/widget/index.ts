@@ -4,6 +4,68 @@ export type { VelaShellOptions } from './shell-options';
 export { Topbar, priceStyleLabel, type TopbarOptions } from './topbar';
 export { BarReplayBar, type BarReplayBarDeps } from './bar-replay';
 export { PineEditor, type PineEditorOptions, type PineEditorDeps } from './pine-editor';
+export { registerPineEditorPanel, PINE_EDITOR_PANEL_TITLE } from './pine-editor-panel';
+export { registerWatchlistPanel, WATCHLIST_TITLE } from './watchlist';
+export { registerNewsPanel, NEWS_TITLE, type NewsCategory, type NewsItem, type NewsPanelOptions } from './news';
+export { registerEventsPanel, EVENTS_TITLE, type EconomicEvent, type EventsCategory, type EventsPanelOptions, type EventsScope } from './events';
+export {
+    registerHyperliquidPanel,
+    HYPERLIQUID_TITLE,
+    type HyperliquidLiquidationEvent,
+    type HyperliquidMarketMetric,
+    type HyperliquidPanelOptions,
+    type HyperliquidSnapshot,
+    type HyperliquidTab,
+    type HyperliquidWhaleTrade,
+} from './hyperliquid';
+export {
+    registerCoinglassPanel,
+    COINGLASS_TITLE,
+    type BtcHeatmapCluster,
+    type BtcHeatmapModel,
+    type BtcHeatmapModelId,
+    type BtcHeatmapPalette,
+    type BtcHeatmapWindow,
+    type BtcKlinePoint,
+    type CoinglassPanelOptions,
+} from './coinglass';
+export { listMyScripts, saveMyScript, deleteMyScript, hydrateMyScripts, onMyScriptsChange, type SavedScript, type SavedScriptLanguage } from './my-scripts';
+export {
+    listSavedLayouts,
+    getActiveSavedLayoutId,
+    setActiveSavedLayoutId,
+    getSavedLayout,
+    saveNamedLayout,
+    renameSavedLayout,
+    deleteSavedLayout,
+    hydrateSavedLayouts,
+    onSavedLayoutsChange,
+    type SavedChartLayout,
+    type SavedLayoutMeta,
+} from './saved-layouts';
+export {
+    LoginPanel,
+    registerLoginIcons,
+    type AuthAdapter,
+    type AuthMode,
+    type LoginAccount,
+    type LoginPanelOptions,
+} from './login-panel';
+export {
+    listPriceAlerts,
+    addPriceAlert,
+    updatePriceAlertPrice,
+    updatePriceAlertSound,
+    isPriceAlertSoundEnabled,
+    setPriceAlertSoundEnabled,
+    playPriceAlertSound,
+    markPriceAlertTriggered,
+    deletePriceAlert,
+    clearPriceAlerts,
+    hydratePriceAlerts,
+    onPriceAlertsChange,
+    type PriceAlert,
+} from './price-alerts';
 export {
     resolveTopbarComposition,
     topbarHas,

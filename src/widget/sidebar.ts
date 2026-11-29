@@ -19,7 +19,9 @@ const TEXT = {
     sidebar: msg('vela.sidebar.label', 'Sidebar'),
 } as const;
 
-export const SIDEBAR_WIDTH_PX = 44;
+export const SIDEBAR_WIDTH_PX = 52;
+export const DEFAULT_SIDEBAR_ODD_COLOR = '#f97316';
+export const DEFAULT_SIDEBAR_EVEN_COLOR = '#ffffff';
 
 const STYLE_ID = 'vela-sidebar';
 const CSS = css`@layer vela.chrome {
@@ -31,8 +33,8 @@ const CSS = css`@layer vela.chrome {
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    gap: 12px;
-    padding: ${t.space[1]} 0;
+    gap: 14px;
+    padding: 8px 0;
     border-inline-start: 1px solid ${t.border.soft};
     color: ${t.fg.muted};
     overflow-y: auto;
@@ -42,9 +44,8 @@ const CSS = css`@layer vela.chrome {
 }
 .vela-sidebar::-webkit-scrollbar { display: none; }
 [data-layout='mobile'] .vela-sidebar { display: none; }
-.vela-sidebar-section, .vela-sidebar-group { display: flex; flex-direction: column; align-items: center; gap: 2px; }
-.vela-sidebar-section { gap: 6px; }
-.vela-sidebar-sep { width: 20px; height: 1px; background: ${t.border}; }
+.vela-sidebar-section, .vela-sidebar-group { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.vela-sidebar-sep { width: 24px; height: 1px; margin: 2px 0; background: ${t.border}; }
 .vela-sidebar-btn {
     all: unset;
     box-sizing: border-box;
@@ -52,17 +53,30 @@ const CSS = css`@layer vela.chrome {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 32px;
-    height: 30px;
-    border-radius: ${t.radius.sm};
+    width: 40px;
+    height: 40px;
+    border-radius: ${t.radius.md};
     cursor: pointer;
     color: ${t.fg.muted};
-    /* Icons draw at 1em: the drawing toolbar's 18px, so both rails read as one set. */
-    font-size: 18px;
+    /* Icons draw at 1em: bumped +6px (26px) for balanced right-sidebar legibility. */
+    font-size: 26px;
+    transition:
+        background ${t.dur.fast} ${t.ease},
+        color ${t.dur.fast} ${t.ease},
+        transform ${t.dur.fast} ${t.ease};
 }
+.vela-sidebar-btn .vela-icon { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; }
+.vela-sidebar-btn .vela-icon svg { width: 100%; height: 100%; display: block; }
 .vela-sidebar-btn:hover { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-sidebar-btn:active { transform: scale(0.92); }
 .vela-sidebar-btn[data-active='1'] { background: ${t.hover}; color: ${t.fg.bright}; }
 .vela-sidebar-btn:focus-visible { outline: 2px solid ${t.focus}; outline-offset: -2px; }
+.vela-sidebar-btn[data-sidebar-parity='odd'] { color: var(--_sidebar-icon-odd, ${DEFAULT_SIDEBAR_ODD_COLOR}); }
+.vela-sidebar-btn[data-sidebar-parity='even'] { color: var(--_sidebar-icon-even, ${DEFAULT_SIDEBAR_EVEN_COLOR}); }
+.vela-sidebar-btn[data-sidebar-parity='odd']:hover { color: var(--_sidebar-icon-odd, ${DEFAULT_SIDEBAR_ODD_COLOR}); filter: brightness(1.15); }
+.vela-sidebar-btn[data-sidebar-parity='even']:hover { color: var(--_sidebar-icon-even, ${DEFAULT_SIDEBAR_EVEN_COLOR}); filter: brightness(1.15); }
+.vela-sidebar-btn[data-active='1'][data-sidebar-parity='odd'] { color: var(--_sidebar-icon-odd, ${DEFAULT_SIDEBAR_ODD_COLOR}); }
+.vela-sidebar-btn[data-active='1'][data-sidebar-parity='even'] { color: var(--_sidebar-icon-even, ${DEFAULT_SIDEBAR_EVEN_COLOR}); }
 .vela-sidebar-badge {
     position: absolute;
     top: 1px;
@@ -71,7 +85,7 @@ const CSS = css`@layer vela.chrome {
     height: 13px;
     padding: 0 3px;
     box-sizing: border-box;
-    border-radius: 7px;
+    border-radius: 999px;
     background: ${t.accent};
     color: ${t.fg.onFill};
     font-size: 9px;
@@ -120,12 +134,15 @@ export class Sidebar implements PanelChrome {
     private tooltips: Tooltip[] = [];
     /** The shell finished building: the actions (which read the context) may show. */
     private live = false;
+    private oddColor = DEFAULT_SIDEBAR_ODD_COLOR;
+    private evenColor = DEFAULT_SIDEBAR_EVEN_COLOR;
 
     constructor(private readonly opts: SidebarOptions) {
         const doc = opts.host.ownerDocument;
         injectChromeStyles(STYLE_ID, CSS, doc);
         this.el = doc.createElement('nav');
         this.el.className = 'vela-sidebar';
+        this.applyColorVars();
         this.topEl = doc.createElement('div');
         this.topEl.className = 'vela-sidebar-section';
         this.topEl.dataset.section = 'top';
@@ -174,6 +191,23 @@ export class Sidebar implements PanelChrome {
         this.render();
     }
 
+    /** Set custom CSS colors for odd (1st, 3rd, …) and even (2nd, 4th, …) sidebar icons. */
+    setIconColors(colors?: { odd?: string; even?: string }): void {
+        this.oddColor = colors?.odd?.trim() || DEFAULT_SIDEBAR_ODD_COLOR;
+        this.evenColor = colors?.even?.trim() || DEFAULT_SIDEBAR_EVEN_COLOR;
+        this.applyColorVars();
+    }
+
+    /** Current configured odd and even sidebar icon colors. */
+    getIconColors(): { odd: string; even: string } {
+        return { odd: this.oddColor, even: this.evenColor };
+    }
+
+    private applyColorVars(): void {
+        this.el.style.setProperty('--_sidebar-icon-odd', this.oddColor);
+        this.el.style.setProperty('--_sidebar-icon-even', this.evenColor);
+    }
+
     /** Redraw from the dock's panels and the registered sidebar actions. */
     render(): void {
         for (const t of this.tooltips) t.destroy();
@@ -187,8 +221,9 @@ export class Sidebar implements PanelChrome {
             entries.filter((e) => !this.hidden.has(e.id)),
             this.opts.composition,
         );
-        this.topEl.replaceChildren(...this.groups(layout.top));
-        this.bottomEl.replaceChildren(...this.groups(layout.bottom));
+        const nextParity = { index: 0 };
+        this.topEl.replaceChildren(...this.groups(layout.top, nextParity));
+        this.bottomEl.replaceChildren(...this.groups(layout.bottom, nextParity));
     }
 
     relocalize(): void {
@@ -222,7 +257,7 @@ export class Sidebar implements PanelChrome {
         return out;
     }
 
-    private groups(groups: Entry[][]): HTMLElement[] {
+    private groups(groups: Entry[][], nextParity: { index: number }): HTMLElement[] {
         const doc = this.el.ownerDocument;
         const out: HTMLElement[] = [];
         groups.forEach((g, i) => {
@@ -234,17 +269,18 @@ export class Sidebar implements PanelChrome {
             }
             const group = doc.createElement('div');
             group.className = 'vela-sidebar-group';
-            group.append(...g.map((e) => this.button(e)));
+            group.append(...g.map((e) => this.button(e, nextParity.index++)));
             out.push(group);
         });
         return out;
     }
 
-    private button(e: Entry): HTMLButtonElement {
+    private button(e: Entry, parityIndex: number): HTMLButtonElement {
         const doc = this.el.ownerDocument;
         const b = doc.createElement('button');
         b.type = 'button';
         b.className = 'vela-sidebar-btn';
+        b.dataset.sidebarParity = parityIndex % 2 === 0 ? 'odd' : 'even';
         b.dataset.id = e.id;
         b.dataset.kind = e.kind;
         // The same hooks as the topbar's and the mobile bar's buttons: a plugin anchors its

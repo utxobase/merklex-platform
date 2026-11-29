@@ -41,16 +41,20 @@ const CSS = css`@layer vela.chrome {
     align-items: center;
     justify-content: center;
     gap: 6px;
-    border-radius: ${t.radius.md};
+    border-radius: ${t.radius.lg};
     cursor: pointer;
     color: ${t.fg.bright};
     font-size: 13px;
     font-weight: 600;
     -webkit-tap-highlight-color: transparent;
+    transition:
+        background ${t.dur.fast} ${t.ease},
+        color ${t.dur.fast} ${t.ease},
+        transform ${t.dur.fast} ${t.ease};
 }
 .vela-mb-item[hidden] { display: none; }
 .vela-mb-item[hidden] { display: none !important; }
-.vela-mb-item:active { background: ${t.hover}; }
+.vela-mb-item:active { background: ${t.hover}; transform: scale(0.96); }
 .vela-mb-item .vela-icon { font-size: 18px; width: 18px; height: 18px; }
 /* A lit stop (the maximize toggle while something is isolated): the inverse
    "selected" chip — white on the dark theme, dark on the light one. */

@@ -45,6 +45,9 @@ const CSS = css`@layer vela.chrome {
     width: var(--vela-panel-w, ${DEFAULT_PANEL_WIDTH}px);
     flex: none;
     border-inline-start: 1px solid ${t.border};
+    border-start-start-radius: ${t.radius.md};
+    border-end-start-radius: ${t.radius.md};
+    overflow: hidden;
     display: flex;
     flex-direction: column;
     color: ${t.fg};
@@ -77,12 +80,17 @@ const CSS = css`@layer vela.chrome {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: ${t.radius.sm};
+    border-radius: ${t.radius.md};
     color: ${t.fg.muted};
     font-size: 16px;
+    transition:
+        background ${t.dur.fast} ${t.ease},
+        color ${t.dur.fast} ${t.ease},
+        transform ${t.dur.fast} ${t.ease};
 }
 .vela-panel-close .vela-icon { width: 16px; height: 16px; }
 .vela-panel-close:hover { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-panel-close:active { transform: scale(0.92); }
 /* The pin: same footprint as the close button it sits beside; filled + bright once pinned. */
 .vela-panel-pin {
     all: unset;
@@ -94,11 +102,16 @@ const CSS = css`@layer vela.chrome {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: ${t.radius.sm};
+    border-radius: ${t.radius.md};
     color: ${t.fg.muted};
+    transition:
+        background ${t.dur.fast} ${t.ease},
+        color ${t.dur.fast} ${t.ease},
+        transform ${t.dur.fast} ${t.ease};
 }
 .vela-panel-pin .vela-icon { width: 15px; height: 15px; }
 .vela-panel-pin:hover { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-panel-pin:active { transform: scale(0.92); }
 .vela-panel-pin[data-on='1'] { color: ${t.fg.bright}; }
 .vela-panel-max {
     all: unset;
@@ -110,11 +123,16 @@ const CSS = css`@layer vela.chrome {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: ${t.radius.sm};
+    border-radius: ${t.radius.md};
     color: ${t.fg.muted};
+    transition:
+        background ${t.dur.fast} ${t.ease},
+        color ${t.dur.fast} ${t.ease},
+        transform ${t.dur.fast} ${t.ease};
 }
 .vela-panel-max .vela-icon { width: 15px; height: 15px; }
 .vela-panel-max:hover { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-panel-max:active { transform: scale(0.92); }
 /* MAXIMIZED: the panel covers the whole dock host — every chart of the shell — whatever
    its placement; the width handle and the pin have nothing to do meanwhile. */
 .vela-panel[data-maximized] {
@@ -178,6 +196,34 @@ const CSS = css`@layer vela.chrome {
 }
 [data-layout='mobile'] .vela-panel-resizer { display: none; }
 [data-layout='mobile'] .vela-panel-max { display: none; }
+.vela-panel:not([hidden]) {
+    animation: vela-panel-in ${t.dur.med} ${t.ease};
+}
+.vela-panel[data-closing] {
+    animation: vela-panel-out ${t.dur.med} ${t.ease} forwards;
+}
+.vela-panel:not([hidden]):dir(rtl) {
+    animation-name: vela-panel-in-rtl;
+}
+.vela-panel[data-closing]:dir(rtl) {
+    animation-name: vela-panel-out-rtl;
+}
+@keyframes vela-panel-in {
+    from { opacity: 0; transform: translateX(14px); }
+    to { opacity: 1; transform: translateX(0); }
+}
+@keyframes vela-panel-out {
+    from { opacity: 1; transform: translateX(0); }
+    to { opacity: 0; transform: translateX(14px); }
+}
+@keyframes vela-panel-in-rtl {
+    from { opacity: 0; transform: translateX(-14px); }
+    to { opacity: 1; transform: translateX(0); }
+}
+@keyframes vela-panel-out-rtl {
+    from { opacity: 1; transform: translateX(0); }
+    to { opacity: 0; transform: translateX(-14px); }
+}
 
 }`;
 

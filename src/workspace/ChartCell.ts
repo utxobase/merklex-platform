@@ -16,13 +16,20 @@ import type { MarketDataFeed, SymbolInfo } from '../core/ports/MarketDataFeed';
 import { isTickTimeframe } from '../data/timeframe';
 import { matchSeriesAdapter } from '../data/series-adapters';
 import type { ScriptingEngine } from '../core/ports/ScriptingEngine';
-import type { IndicatorHandle } from '../core/IndicatorHandle';
+import type { CodeUpdateResult, IndicatorHandle } from '../core/IndicatorHandle';
 import type { VelaEventMap } from '../core/events/types';
 import { Statusline, statuslineInkOf, type StatuslinePart } from '../widget/statusline';
 import { MarketStatusTracker } from '../widget/market-status';
 import { SessionShadingTracker, parseSessionSpec } from '../widget/session-shading';
 import { chartTimeframeOf, timeframeLabel, timeframeMs } from '../widget/timeframe';
-import { Watermark } from '../widget/watermark';
+import {
+    DEFAULT_WATERMARK_OPACITY,
+    DEFAULT_WATERMARK_POSITION,
+    DEFAULT_WATERMARK_SIZE,
+    Watermark,
+    type WatermarkPosition,
+    type WatermarkSize,
+} from '../widget/watermark';
 import { CellControls } from '../widget/cell-controls';
 import { ChartContextMenu } from '../widget/context-menu';
 import { WidgetHistory } from '../widget/history';
@@ -37,6 +44,7 @@ import {
     statePersistenceHandlers,
     type CellStateContext,
     type ExternalIndicatorEntry,
+    type LegendActionDescriptor,
     type WidgetContext,
 } from '../widget/contributions';
 import { prefixedSymbol, type CellState } from '../state/document';
@@ -50,6 +58,17 @@ import { nativeIndicatorEntry } from '../core/native-indicators/NativeIndicator'
 import { priceStyleApplies } from '../chart-types/applicability';
 import { priceStyleIds } from '../renderers/native/core/chartConfig';
 import { STATUSLINE_PART_LABELS } from '../widget/statusline-model';
+import {
+    addPriceAlert,
+    deletePriceAlert,
+    isPriceAlertSoundEnabled,
+    listPriceAlerts,
+    markPriceAlertTriggered,
+    onPriceAlertsChange,
+    playPriceAlertSound,
+    updatePriceAlertPrice,
+    updatePriceAlertSound,
+} from '../widget/price-alerts';
 
 /** The cell's settings rows (the chart settings dialog renders them in the chart's language). */
 const TEXT = {
@@ -66,15 +85,32 @@ const TEXT = {
     timeZoneRow: msg('workspace.settings.timeZoneRow', 'Time zone'),
     watermark: msg('workspace.settings.watermark', 'Watermark'),
     symbolWatermark: msg('workspace.settings.symbolWatermark', 'Symbol watermark'),
+    watermarkPosition: msg('workspace.settings.watermarkPosition', 'Watermark position'),
+    posBottomLeft: msg('workspace.settings.watermarkBottomLeft', 'Bottom left'),
+    posCenter: msg('workspace.settings.watermarkCenter', 'Center'),
+    posTopLeft: msg('workspace.settings.watermarkTopLeft', 'Top left'),
+    posTopRight: msg('workspace.settings.watermarkTopRight', 'Top right'),
+    posBottomRight: msg('workspace.settings.watermarkBottomRight', 'Bottom right'),
+    watermarkOpacity: msg('workspace.settings.watermarkOpacity', 'Watermark opacity'),
+    watermarkSize: msg('workspace.settings.watermarkSize', 'Watermark size'),
+    sizeSmall: msg('workspace.settings.watermarkSizeSmall', 'Small'),
+    sizeMedium: msg('workspace.settings.watermarkSizeMedium', 'Medium'),
+    sizeLarge: msg('workspace.settings.watermarkSizeLarge', 'Large'),
     replayWatermark: msg('workspace.settings.replayWatermark', 'Replay watermark'),
     statusLine: msg('workspace.settings.statusLine', 'Status line'),
     statusLineParts: msg('workspace.settings.statusLineParts', 'Status line'),
     indicators: msg('workspace.settings.indicators', 'Indicators'),
     indicatorTitles: msg('workspace.settings.indicatorTitles', 'Titles'),
     indicatorValues: msg('workspace.settings.indicatorValues', 'Values'),
+    rightToolbar: msg('workspace.settings.rightToolbar', 'Right toolbar'),
+    sidebarIcons: msg('workspace.settings.sidebarIcons', 'Icon colors'),
+    sidebarOddColor: msg('workspace.settings.sidebarOddColor', 'Odd icon color'),
+    sidebarEvenColor: msg('workspace.settings.sidebarEvenColor', 'Even icon color'),
     builtIn: msg('workspace.indicators.builtIn', 'Built-in'),
     unavailableFallback: msg('workspace.data.unavailableFallback', '{symbol} is not available at {timeframe}. Showing {shown} instead.'),
     unavailable: msg('workspace.data.unavailable', '{symbol} is not available at {timeframe}.'),
+    priceAlertTitle: msg('workspace.priceAlert.title', 'Price Alert'),
+    priceAlertCrossed: msg('workspace.priceAlert.crossed', 'Crossed {price}'),
 };
 
 /** The seed/mutable market state of one cell (all optional — an empty cell parks).
@@ -101,7 +137,7 @@ export type PooledCellState = CellState;
 
 /** What a cell BOOTS from: a pooled state (restored slot) or an options seed — plus
  *  the boot-only extras a pooled state never carries (offline bars, initial window). */
-export type CellBoot = PooledCellState & Pick<CellSeed, 'data' | 'visibleRange'>;
+export type CellBoot = Omit<PooledCellState, 'visibleRange'> & Pick<CellSeed, 'data' | 'visibleRange'>;
 
 /** The per-cell SEED the workspace's top-level chart options provide — same words as
  *  the widget; `cells[id]` spreads over this. */
@@ -151,6 +187,9 @@ export interface CellStatusPrefs {
     indicatorTitles: boolean;
     indicatorValues: boolean;
     watermark: boolean;
+    watermarkPosition: WatermarkPosition;
+    watermarkOpacity: number;
+    watermarkSize: WatermarkSize;
     replayWatermark: boolean;
 }
 
@@ -194,6 +233,13 @@ export interface CellDeps {
     setTimezone(zone: string): void;
     /** The live widget-context builder (per-cell context menus project contributed actions). */
     context(): WidgetContext;
+    /** Workspace-provided built-in legend actions (e.g. open source code in Pine Editor). */
+    legendBuiltinActions?(cellId: string): readonly LegendActionDescriptor[];
+    /** Shared workspace right-sidebar alternating icon colors. */
+    sidebarColors?: {
+        get: () => { odd: string; even: string };
+        set: (patch: { odd?: string; even?: string }) => void;
+    };
     /** The shared manifest can no longer change instance sets: it resolved, or the
      *  workspace has no `indicators` option so nothing will ever resolve. Gates the
      *  ledger's pending fallback in `dehydrate` — once settled, a live empty set means
@@ -227,6 +273,8 @@ export interface CellDeps {
     onTimeframesShown?(id: string): void;
     /** The cell's indicator ledger changed (count/picker refresh upstream). */
     onIndicatorsChanged(id: string): void;
+    /** User/API indicator list or code changed on this cell (sync link mirrors upstream). */
+    onIndicatorSyncChanged?(id: string): void;
     /** A Status line tab or watermark pref changed on this cell (the style link mirrors upstream). */
     onStatusPrefsChanged(id: string): void;
     /** Persistable per-cell state changed outside the market/indicator channels
@@ -234,6 +282,8 @@ export interface CellDeps {
     onStateDirty(): void;
     /** The shell's toast surface (unresolved-symbol notices land there). */
     toast(message: string, kind: 'info' | 'success' | 'error', durationMs?: number): void;
+    /** Report a triggered price alert to the workspace alert log and toast surface. */
+    onPriceAlertTriggered?(id: string, alert: { title: string; message: string; time: number }): void;
 }
 
 /** One live manifest/external instance and, when it deviates from declaration
@@ -246,7 +296,27 @@ interface CellInstance {
      *  whatever a host keyed on it (a document, an editor tab) keeps pointing at it. */
     id?: string;
     external?: boolean;
+    /** True when added from Pine Editor / My Scripts without an external plugin id, so ChartCell persists it automatically. */
+    customPersist?: boolean;
     values?: { inputs?: Record<string, InputValue>; props?: Record<string, InputValue> };
+}
+
+const CUSTOM_INDICATORS_EXT_KEY = 'vela.customIndicators';
+
+export interface PersistedCustomIndicator {
+    name: string;
+    script: string;
+    language?: string;
+    inputs?: Record<string, InputValue>;
+    props?: Record<string, InputValue>;
+    hidden?: boolean;
+}
+
+/** Normalized per-cell indicator snapshot mirrored across cells when `sync.indicators` is active. */
+export interface IndicatorSyncSnapshot {
+    natives: LedgerNativeEntry[];
+    manifest: LedgerManifestEntry[];
+    custom: PersistedCustomIndicator[];
 }
 
 /** A native handle's ledger entry: the bare type, or type + input deltas + hidden flag. */
@@ -323,6 +393,9 @@ export class ChartCell {
     private readonly watermark: Watermark | null;
     /** Bottom-center hover cluster, pinned to the price plot: drag handle, zoom in/out, maximize/restore, reset view. */
     private readonly cellControls: CellControls;
+    private readonly priceAlertUnsubs: Array<() => void> = [];
+    private lastAlertBarPrice: number | null = null;
+    private lastAlertBarTime: number | null = null;
     private readonly contextMenu: ChartContextMenu;
     private readonly offMarket: () => void;
     /** The cell's durable market state — the seed vocabulary plus the venue mirror the
@@ -339,6 +412,12 @@ export class ChartCell {
     /** Volume intent: the seed's ledger, else the workspace `volume` option — a
      *  rehydrated ledger overwrites it (see {@link applyIndicatorLedger}). */
     private volumeIntent: boolean;
+    /** True when synced/restored state removed `volume` before initial load settled, so auto-volume is suppressed on arrival. */
+    private suppressAutoVolume = false;
+    /** Ids added by workspace indicator sync whose asynchronous `indicator:added` event must not re-propagate. */
+    private readonly syncedAddedIds = new Set<string>();
+    /** True while `applyIndicatorSyncSnapshot` converges this cell. */
+    private applyingIndicatorSync = false;
     /** Sync mirror of the chart's native instances (id + type) — the removal handler
      *  looks the removed id up here to learn which type an undo must re-add. */
     private presentNatives: Array<{ id: string; type: string }> = [];
@@ -358,11 +437,16 @@ export class ChartCell {
      *  verbatim, so a document never loses a plugin's state in the plugin's absence. */
     private extState: Record<string, unknown> = {};
     private watermarkOn: boolean;
+    private watermarkPosition: WatermarkPosition = DEFAULT_WATERMARK_POSITION;
+    private watermarkOpacity: number = DEFAULT_WATERMARK_OPACITY;
+    private watermarkSize: WatermarkSize = DEFAULT_WATERMARK_SIZE;
     private replayWatermarkOn: boolean;
     /** Indicator titles (this cell's in-chart legend rows) shown. */
     private indicatorTitlesOn = true;
     /** Plot values beside this cell's legend titles shown. */
     private indicatorValuesOn = true;
+    /** Last known visible time window `{ from, to }`, so charts reopen where the user left off. */
+    private lastVisibleRange?: { from: number; to: number };
     private destroyed = false;
 
     constructor(
@@ -383,6 +467,9 @@ export class ChartCell {
             bars: seed.bars,
             session: normalizeSession(seed.session),
         };
+        if (seed.visibleRange && typeof seed.visibleRange === 'object' && Number.isFinite(seed.visibleRange.from) && Number.isFinite(seed.visibleRange.to) && seed.visibleRange.to > seed.visibleRange.from) {
+            this.lastVisibleRange = { from: seed.visibleRange.from, to: seed.visibleRange.to };
+        }
         const doc = gridHost.ownerDocument;
         this.host = doc.createElement('div');
         this.host.className = 'vela-cell';
@@ -435,7 +522,7 @@ export class ChartCell {
         if (deps.symbolPicker) this.inner.renderer.setSymbolPicker(deps.symbolPicker);
         // Contributed legend-row actions — the row resolves on THIS cell's chart; the
         // context follows the workspace rule (built fresh per click, active-cell bound).
-        this.inner.renderer.setLegendActions(legendActionsProviderFor(this.inner, () => deps.context()));
+        this.inner.renderer.setLegendActions(legendActionsProviderFor(this.inner, () => deps.context(), deps.legendBuiltinActions?.(this.id)));
         this.inner.renderer.setLegendCallouts(legendCalloutsProviderFor(this.inner, () => deps.context()));
         this.inner.renderer.setDrawingActions(drawingActionsProviderFor(this.inner, () => deps.context()));
         // The cell owns ONE unified undo timeline (drawings + indicator ops), driven by
@@ -466,6 +553,7 @@ export class ChartCell {
             }
             this.syncStatuslineColors(); // a settings edit may have recolored the active style
             this.syncPlotOverlayTokens(); // a background edit may have flipped the plot's luminance
+            this.deps.onStateDirty();
         });
         // A live theme swap re-bases this cell's overlay tokens too (the workspace already
         // re-skins the shared chrome).
@@ -529,7 +617,10 @@ export class ChartCell {
             this.watermark?.setLoading(false);
             this.refreshSessionShading(); // the first painted bars now define the exact range
         });
-        this.inner.on('viewport:changed', (range) => this.sessionShading.updateRange(range));
+        this.inner.on('viewport:changed', (range) => {
+            this.lastVisibleRange = { from: range.from, to: range.to };
+            this.sessionShading.updateRange(range);
+        });
         this.applyTimezone();
 
         this.indicatorTitlesOn = seed.indicatorTitles ?? true;
@@ -537,9 +628,15 @@ export class ChartCell {
         this.indicatorValuesOn = seed.indicatorValues ?? true;
         if (!this.indicatorValuesOn) this.inner.renderer.set('indicatorValues', false);
         this.watermarkOn = seed.watermark ?? deps.watermark;
+        this.watermarkPosition = seed.watermarkPosition ?? DEFAULT_WATERMARK_POSITION;
+        this.watermarkOpacity = seed.watermarkOpacity ?? DEFAULT_WATERMARK_OPACITY;
+        this.watermarkSize = seed.watermarkSize ?? DEFAULT_WATERMARK_SIZE;
         this.replayWatermarkOn = seed.replayWatermark ?? true;
         this.watermark = deps.watermark ? new Watermark(this.host, symbol ?? '', seed.timeframe ?? '60', () => this.inner?.i18n) : null;
         if (!this.watermarkOn) this.watermark?.setVisible(false);
+        if (this.watermarkPosition !== DEFAULT_WATERMARK_POSITION) this.watermark?.setPosition(this.watermarkPosition);
+        if (this.watermarkOpacity !== DEFAULT_WATERMARK_OPACITY) this.watermark?.setOpacity(this.watermarkOpacity);
+        if (this.watermarkSize !== DEFAULT_WATERMARK_SIZE) this.watermark?.setSize(this.watermarkSize);
         if (!this.replayWatermarkOn) this.watermark?.setReplayVisible(false);
         this.inner.on('replay:start', () => this.watermark?.setReplaying(true));
         this.inner.on('replay:end', () => this.watermark?.setReplaying(false));
@@ -585,13 +682,60 @@ export class ChartCell {
             // Right-clicking activates the cell first (capture-phase pointerdown), so the
             // context the actions receive is this cell's — the active one.
             getContext: () => this.deps.context(),
+            onAddPriceAlert: (price) => {
+                if (!this.symbol) return;
+                addPriceAlert(this.symbol, price);
+            },
+            onPickPriceAlert: () => this.inner?.renderer.setPriceAlertPicking?.(true),
         });
         this.contextMenu.onChart(this.inner);
         this.inner.renderer.onCrosshairMove((e) => {
             this.lastCrossTime = e.time;
             this.lastCrossPrice = e.price;
         });
-        this.inner.on('indicator:added', () => {
+        if (this.inner.renderer.onPriceAlertAdd) {
+            this.priceAlertUnsubs.push(
+                this.inner.renderer.onPriceAlertAdd((price) => {
+                    if (this.symbol) addPriceAlert(this.symbol, price);
+                }),
+            );
+        }
+        if (this.inner.renderer.onPriceAlertMove) {
+            this.priceAlertUnsubs.push(
+                this.inner.renderer.onPriceAlertMove((id, price) => {
+                    updatePriceAlertPrice(id, price);
+                }),
+            );
+        }
+        if (this.inner.renderer.onPriceAlertDelete) {
+            this.priceAlertUnsubs.push(
+                this.inner.renderer.onPriceAlertDelete((id) => {
+                    deletePriceAlert(id);
+                }),
+            );
+        }
+        if (this.inner.renderer.onPriceAlertSoundToggle) {
+            this.priceAlertUnsubs.push(
+                this.inner.renderer.onPriceAlertSoundToggle((id, sound) => {
+                    updatePriceAlertSound(id, sound);
+                }),
+            );
+        }
+        this.priceAlertUnsubs.push(onPriceAlertsChange(() => this.syncPriceAlerts()));
+        this.priceAlertUnsubs.push(this.inner.on('bar', (bar) => this.checkPriceAlertCrossings(bar)));
+        this.syncPriceAlerts();
+        this.inner.on('indicator:added', ({ id }) => {
+            if (this.suppressAutoVolume) {
+                const added = this.inner?.indicators().find((h) => h.id === id);
+                if (added?.nativeType === 'volume') {
+                    this.suppressAutoVolume = false;
+                    this.syncedAddedIds.delete(id);
+                    this.history.silently(() => added.remove());
+                    this.syncPresentNatives();
+                    this.refreshNativeCatalog();
+                    return;
+                }
+            }
             this.syncPresentNatives();
             this.refreshNativeCatalog();
         });
@@ -681,10 +825,14 @@ export class ChartCell {
         this.state.provider = parseSymbol(symbol).provider ?? undefined;
         if (!this.fallback) this.state.timeframe = timeframe;
         this.state.session = normalizeSession(this.inner?.market.session);
-        this.watermark?.update(symbol, timeframe);
+        const descMatch = this.inner?.data.symbols().find((s) => s.ticker.toUpperCase() === parseSymbol(symbol).ticker.toUpperCase())?.description;
+        this.watermark?.update(symbol, timeframe, descMatch);
         this.statusline?.setSymbol(symbol);
         this.statusline?.setMeta(timeframe, this.inner?.data.displayPrefix(symbol) ?? this.state.provider ?? '');
         if (this.inner) this.statusline?.onChart(this.inner); // drop the old market's resting OHLC
+        this.lastAlertBarPrice = null;
+        this.lastAlertBarTime = null;
+        this.syncPriceAlerts();
     }
 
     /**
@@ -762,6 +910,9 @@ export class ChartCell {
             // `chart.setMarket` directly projects it only at `market:changed`, and the
             // overlays below (shading, settings) read the cell state. That pass follows.
             if (this.state.symbol !== symbol) return;
+            if (typeof si?.description === 'string' && si.description.trim()) {
+                this.watermark?.update(symbol, this.state.timeframe ?? '60', si.description);
+            }
             const available = typeof si?.session === 'string' && si.session !== '' && si.session !== '24x7';
             const overnight = parseSessionSpec(si)?.overnight === true;
             const zone = typeof si?.timezone === 'string' && si.timezone !== '' ? si.timezone : undefined;
@@ -976,6 +1127,50 @@ export class ChartCell {
                     set: (v: boolean) => this.setWatermarkVisible(v),
                 },
                 {
+                    kind: 'select' as const,
+                    label: TEXT.watermarkPosition,
+                    id: 'position',
+                    options: [
+                        ['bottom-left', TEXT.posBottomLeft],
+                        ['center', TEXT.posCenter],
+                        ['top-left', TEXT.posTopLeft],
+                        ['top-right', TEXT.posTopRight],
+                        ['bottom-right', TEXT.posBottomRight],
+                    ] as const,
+                    get: () => this.watermarkPosition,
+                    set: (v: string) => this.setWatermarkPosition(v as WatermarkPosition),
+                },
+                {
+                    kind: 'select' as const,
+                    label: TEXT.watermarkOpacity,
+                    id: 'opacity',
+                    options: [
+                        ['0.05', '5%'],
+                        ['0.08', '8%'],
+                        ['0.12', '12%'],
+                        ['0.18', '18%'],
+                        ['0.25', '25%'],
+                        ['0.35', '35%'],
+                    ] as const,
+                    get: () => String(this.watermarkOpacity),
+                    set: (v: string) => {
+                        const parsed = Number(v);
+                        if (Number.isFinite(parsed)) this.setWatermarkOpacity(parsed);
+                    },
+                },
+                {
+                    kind: 'select' as const,
+                    label: TEXT.watermarkSize,
+                    id: 'size',
+                    options: [
+                        ['sm', TEXT.sizeSmall],
+                        ['md', TEXT.sizeMedium],
+                        ['lg', TEXT.sizeLarge],
+                    ] as const,
+                    get: () => this.watermarkSize,
+                    set: (v: string) => this.setWatermarkSize(v as WatermarkSize),
+                },
+                {
                     kind: 'toggle' as const,
                     label: TEXT.replayWatermark,
                     id: 'replay',
@@ -1041,6 +1236,31 @@ export class ChartCell {
         sections.push(advanced, timezoneSection);
         if (this.sessionAvailableFlag) sections.push(sessionSection);
         sections.push(watermarkSection);
+        if (this.deps.sidebarColors) {
+            const sc = this.deps.sidebarColors;
+            sections.push({
+                title: TEXT.rightToolbar,
+                id: 'right-toolbar',
+                placement: 'after-symbol',
+                rows: [
+                    { kind: 'heading', label: TEXT.sidebarIcons, id: 'icon-colors' },
+                    {
+                        kind: 'color',
+                        label: TEXT.sidebarOddColor,
+                        id: 'odd-color',
+                        get: () => sc.get().odd,
+                        set: (v: string) => sc.set({ odd: v }),
+                    },
+                    {
+                        kind: 'color',
+                        label: TEXT.sidebarEvenColor,
+                        id: 'even-color',
+                        get: () => sc.get().even,
+                        set: (v: string) => sc.set({ even: v }),
+                    },
+                ],
+            });
+        }
         chart.renderer.setSettingsSections(sections);
     }
 
@@ -1048,6 +1268,30 @@ export class ChartCell {
     setWatermarkVisible(visible: boolean): void {
         this.watermarkOn = visible;
         this.watermark?.setVisible(visible);
+        this.deps.onStateDirty();
+        this.deps.onStatusPrefsChanged(this.id);
+    }
+
+    /** Reposition this cell's symbol watermark inside the price pane (persisted per cell). */
+    setWatermarkPosition(position: WatermarkPosition): void {
+        this.watermarkPosition = position;
+        this.watermark?.setPosition(position);
+        this.deps.onStateDirty();
+        this.deps.onStatusPrefsChanged(this.id);
+    }
+
+    /** Set this cell's symbol watermark opacity (persisted per cell). */
+    setWatermarkOpacity(opacity: number): void {
+        this.watermarkOpacity = opacity;
+        this.watermark?.setOpacity(opacity);
+        this.deps.onStateDirty();
+        this.deps.onStatusPrefsChanged(this.id);
+    }
+
+    /** Set this cell's symbol watermark size preset (persisted per cell). */
+    setWatermarkSize(size: WatermarkSize): void {
+        this.watermarkSize = size;
+        this.watermark?.setSize(size);
         this.deps.onStateDirty();
         this.deps.onStatusPrefsChanged(this.id);
     }
@@ -1093,6 +1337,9 @@ export class ChartCell {
             indicatorTitles: this.indicatorTitlesOn,
             indicatorValues: this.indicatorValuesOn,
             watermark: this.watermarkOn,
+            watermarkPosition: this.watermarkPosition,
+            watermarkOpacity: this.watermarkOpacity,
+            watermarkSize: this.watermarkSize,
             replayWatermark: this.replayWatermarkOn,
         };
     }
@@ -1109,6 +1356,9 @@ export class ChartCell {
         if (prefs.indicatorTitles !== this.indicatorTitlesOn) this.setIndicatorTitlesVisible(prefs.indicatorTitles);
         if (prefs.indicatorValues !== this.indicatorValuesOn) this.setIndicatorValuesVisible(prefs.indicatorValues);
         if (prefs.watermark !== this.watermarkOn) this.setWatermarkVisible(prefs.watermark);
+        if (prefs.watermarkPosition !== this.watermarkPosition) this.setWatermarkPosition(prefs.watermarkPosition);
+        if (prefs.watermarkOpacity !== this.watermarkOpacity) this.setWatermarkOpacity(prefs.watermarkOpacity);
+        if (prefs.watermarkSize !== this.watermarkSize) this.setWatermarkSize(prefs.watermarkSize);
         if (prefs.replayWatermark !== this.replayWatermarkOn) this.setReplayWatermarkVisible(prefs.replayWatermark);
     }
 
@@ -1188,6 +1438,7 @@ export class ChartCell {
         // requested timeframe again.
         const fellBack = this.fallback !== null;
         this.fallback = null;
+        this.lastVisibleRange = undefined;
         const timeframe = this.timeframe;
         void this.inner.setMarket(fellBack ? { symbol, timeframe } : { symbol });
         this.projectMarket(symbol, timeframe);
@@ -1208,6 +1459,7 @@ export class ChartCell {
         // Leaving range mode: drop the chip AND its fetch budget (back to the cell's own bars).
         this.activeRangeId = null;
         this.rangeBars = 0;
+        this.lastVisibleRange = undefined;
         void this.inner.setMarket({ timeframe, bars: this.state.bars });
         this.projectMarket(this.symbol, timeframe);
         this.deps.onMarketChanged(this.id);
@@ -1297,12 +1549,12 @@ export class ChartCell {
                 .setMarket({ timeframe: preset.tf, bars: Math.max(this.state.bars ?? 500, this.rangeBars), visibleRange: preset.preset })
                 .then(() => {
                     if (!this.destroyed && this.pendingRange === preset) {
-                        this.inner?.setVisibleRangePreset(preset.preset);
+                        this.inner?.setVisibleRangePreset(preset.preset, { animate: true });
                         this.pendingRange = null;
                     }
                 });
         } else {
-            this.inner.setVisibleRangePreset(preset.preset);
+            this.inner.setVisibleRangePreset(preset.preset, { animate: true });
         }
         if (endsFallback) this.deps.onMarketChanged(this.id); // the requested timeframe changed
     }
@@ -1311,7 +1563,7 @@ export class ChartCell {
      *  the same action the chart context menu offers. */
     resetView(): void {
         this.inner?.renderer.set('autoScale', true);
-        this.inner?.setVisibleRangePreset('ALL');
+        this.inner?.setVisibleRangePreset('ALL', { animate: true });
     }
 
     /** Rebuild the view-controls cluster (the maximize gate or state changed). */
@@ -1368,6 +1620,68 @@ export class ChartCell {
         }
     }
 
+    /** Snapshot native, manifest, and script-backed indicators for workspace indicator syncing. */
+    indicatorSyncSnapshot(): IndicatorSyncSnapshot {
+        const natives = this.inner ? this.nativeHandles().map((h) => nativeLedgerEntry(h)) : [];
+        const resolveDeltas = (it: CellInstance) => {
+            if (!it.handle) return it.values;
+            const hasSchema = it.handle.inputs.length > 0 || it.handle.props.length > 0;
+            return hasSchema ? instanceDeltas(it.handle) : it.values;
+        };
+        const manifest: LedgerManifestEntry[] =
+            this.instances.length > 0 || !this.pendingManifestNames
+                ? this.instances
+                      .filter((it) => !it.external)
+                      .map((it) => {
+                          const d = resolveDeltas(it);
+                          const hidden = it.handle ? !it.handle.visible : false;
+                          return d || hidden ? { name: it.entry.name, ...(d ?? {}), ...(hidden ? { hidden: true } : {}) } : it.entry.name;
+                      })
+                : [...this.pendingManifestNames];
+        const custom: PersistedCustomIndicator[] = [];
+        for (const it of this.instances) {
+            if (!it.external || typeof it.entry.script !== 'string') continue;
+            const d = resolveDeltas(it);
+            const hidden = it.handle ? !it.handle.visible : false;
+            custom.push({
+                name: it.entry.name,
+                script: it.entry.script,
+                ...(it.entry.language !== undefined ? { language: it.entry.language } : {}),
+                ...(d ?? {}),
+                ...(hidden ? { hidden: true } : {}),
+            });
+        }
+        if ((this.volumeMayBePending && this.volumeIntent) || (this.inner?.pendingNativeIndicators().includes('volume') ?? false)) {
+            if (!natives.some((e) => ledgerNativeType(e) === 'volume')) natives.unshift('volume');
+        }
+        return { natives, manifest, custom };
+    }
+
+    /** Consume a sync-originated handle id so its asynchronous `indicator:added` event does not fan back out. */
+    consumeSyncedIndicatorAdd(id: string): boolean {
+        return this.syncedAddedIds.delete(id);
+    }
+
+    /** Converge this cell's indicators to `snapshot` without entering its undo history. */
+    applyIndicatorSyncSnapshot(snapshot: IndicatorSyncSnapshot): void {
+        const chart = this.inner;
+        if (!chart || this.destroyed) return;
+        this.applyingIndicatorSync = true;
+        this.volumeIntent = snapshot.natives.some((e) => ledgerNativeType(e) === 'volume');
+        this.suppressAutoVolume = !this.volumeIntent;
+        try {
+            this.history.silently(() => {
+                this.convergeNatives(chart, snapshot.natives, true);
+                this.convergeManifestInstances(snapshot.manifest, true);
+                this.convergeCustomInstances(snapshot.custom);
+            });
+        } finally {
+            this.applyingIndicatorSync = false;
+            this.syncPresentNatives();
+            this.refreshNativeCatalog();
+        }
+    }
+
     /**
      * Replace the indicator ledger: natives converge to the listed set (volume
      * included — removing it sticks, the core's auto-add respects the opt-out), and
@@ -1378,49 +1692,149 @@ export class ChartCell {
     private applyIndicatorLedger(led: { manifest: LedgerManifestEntry[]; natives: LedgerNativeEntry[] }): void {
         const chart = this.inner;
         if (!chart) return;
+        this.applyingIndicatorSync = true;
         this.volumeIntent = led.natives.some((e) => ledgerNativeType(e) === 'volume');
-        this.history.silently(() => {
-            // Converge as a MULTISET: a multi-instance type is listed once per instance.
-            // Existing instances are kept while the ledger still owes their type — each
-            // consumes one owed ENTRY and converges to its values/visibility — the
-            // surplus goes, the shortfall is added with the entry's values.
-            const owed = new Map<string, LedgerNativeEntry[]>();
-            for (const e of led.natives) {
-                const type = ledgerNativeType(e);
-                const queue = owed.get(type);
-                if (queue) queue.push(e);
-                else owed.set(type, [e]);
-            }
-            for (const h of this.nativeHandles()) {
-                const entry = owed.get(h.nativeType!)?.shift();
-                if (entry !== undefined) this.applyNativeLedgerEntry(h, entry);
-                else h.remove();
-            }
-            for (const queue of owed.values()) {
-                for (const e of queue) {
-                    const h = chart.addNativeIndicator(ledgerNativeType(e));
-                    this.applyNativeLedgerEntry(h, e);
+        this.suppressAutoVolume = false;
+        try {
+            this.history.silently(() => {
+                this.convergeNatives(chart, led.natives, false);
+                for (const it of [...this.instances]) this.dropInstance(it);
+                if (this.manifest.length > 0) {
+                    for (const item of led.manifest) {
+                        const entry = this.manifest.find((e) => e.name === ledgerEntryName(item));
+                        if (entry)
+                            this.addManifestInstance(entry, {
+                                record: false,
+                                ...(typeof item === 'object' ? { inputs: item.inputs, props: item.props, hidden: item.hidden } : {}),
+                            });
+                    }
+                    this.pendingManifestNames = null;
+                } else if (!this.deps.manifestSettled()) {
+                    this.pendingManifestNames = [...led.manifest]; // consumed by setManifest on resolution
+                } else {
+                    this.pendingManifestNames = null; // no manifest will ever resolve — never park names
                 }
-            }
-            for (const it of [...this.instances]) this.dropInstance(it);
-            if (this.manifest.length > 0) {
-                for (const item of led.manifest) {
-                    const entry = this.manifest.find((e) => e.name === ledgerEntryName(item));
-                    if (entry)
-                        this.addManifestInstance(entry, {
-                            record: false,
-                            ...(typeof item === 'object' ? { inputs: item.inputs, props: item.props, hidden: item.hidden } : {}),
-                        });
-                }
-                this.pendingManifestNames = null;
-            } else if (!this.deps.manifestSettled()) {
-                this.pendingManifestNames = [...led.manifest]; // consumed by setManifest on resolution
-            } else {
-                this.pendingManifestNames = null; // no manifest will ever resolve — never park names
-            }
-        });
+            });
+        } finally {
+            this.applyingIndicatorSync = false;
+        }
         this.syncPresentNatives();
         this.refreshNativeCatalog();
+    }
+
+    /** Converge native handles as a multiset in place, keeping existing instances intact when possible. */
+    private convergeNatives(chart: Vela, targetNatives: readonly LedgerNativeEntry[], trackSyncedIds: boolean): void {
+        const owed = new Map<string, LedgerNativeEntry[]>();
+        for (const e of targetNatives) {
+            const type = ledgerNativeType(e);
+            const queue = owed.get(type);
+            if (queue) queue.push(e);
+            else owed.set(type, [e]);
+        }
+        for (const h of this.nativeHandles()) {
+            const entry = owed.get(h.nativeType!)?.shift();
+            if (entry !== undefined) this.applyNativeLedgerEntry(h, entry);
+            else h.remove();
+        }
+        for (const queue of owed.values()) {
+            for (const e of queue) {
+                const h = chart.addNativeIndicator(ledgerNativeType(e));
+                if (trackSyncedIds) this.syncedAddedIds.add(h.id);
+                this.applyNativeLedgerEntry(h, e);
+            }
+        }
+    }
+
+    /** Converge manifest-backed indicator instances in place by entry name. */
+    private convergeManifestInstances(targetManifest: readonly LedgerManifestEntry[], trackSyncedIds: boolean): void {
+        if (this.manifest.length > 0) {
+            const owed = new Map<string, LedgerManifestEntry[]>();
+            for (const item of targetManifest) {
+                const name = ledgerEntryName(item);
+                const queue = owed.get(name);
+                if (queue) queue.push(item);
+                else owed.set(name, [item]);
+            }
+            for (const it of [...this.instances]) {
+                if (it.external) continue;
+                const item = owed.get(it.entry.name)?.shift();
+                if (item !== undefined) {
+                    const inputs = typeof item === 'object' ? item.inputs : undefined;
+                    const props = typeof item === 'object' ? item.props : undefined;
+                    if (inputs || props) it.values = { ...(inputs ? { inputs } : {}), ...(props ? { props } : {}) };
+                    else delete it.values;
+                    this.convergeHandleValues(
+                        it.handle,
+                        inputs,
+                        props,
+                        typeof item === 'object' && item.hidden === true,
+                    );
+                } else {
+                    this.dropInstance(it);
+                }
+            }
+            for (const queue of owed.values()) {
+                for (const item of queue) {
+                    const entry = this.manifest.find((e) => e.name === ledgerEntryName(item));
+                    if (!entry) continue;
+                    const h = this.addManifestInstance(entry, {
+                        record: false,
+                        ...(typeof item === 'object' ? { inputs: item.inputs, props: item.props, hidden: item.hidden } : {}),
+                    });
+                    if (trackSyncedIds && h) this.syncedAddedIds.add(h.id);
+                }
+            }
+            this.pendingManifestNames = null;
+            return;
+        }
+        for (const it of [...this.instances]) if (!it.external) this.dropInstance(it);
+        this.pendingManifestNames = this.deps.manifestSettled() ? null : [...targetManifest];
+    }
+
+    /** Converge script-backed external instances (Pine / custom indicators) in place by identity and source. */
+    private convergeCustomInstances(targetCustom: readonly PersistedCustomIndicator[]): void {
+        const keyOf = (name: string, language: string | undefined, script: string): string =>
+            `${name}\u0000${language ?? ''}\u0000${script}`;
+        const owed = new Map<string, PersistedCustomIndicator[]>();
+        for (const item of targetCustom) {
+            const k = keyOf(item.name, item.language, item.script);
+            const queue = owed.get(k);
+            if (queue) queue.push(item);
+            else owed.set(k, [item]);
+        }
+        for (const it of [...this.instances]) {
+            if (!it.external || typeof it.entry.script !== 'string') continue;
+            const k = keyOf(it.entry.name, it.entry.language, it.entry.script);
+            const item = owed.get(k)?.shift();
+            if (item !== undefined) {
+                if (item.inputs || item.props) it.values = { ...(item.inputs ? { inputs: item.inputs } : {}), ...(item.props ? { props: item.props } : {}) };
+                else delete it.values;
+                this.convergeHandleValues(it.handle, item.inputs, item.props, item.hidden === true);
+            } else {
+                this.dropInstance(it);
+            }
+        }
+        for (const queue of owed.values()) {
+            for (const item of queue) {
+                const h = this.addManifestInstance(
+                    {
+                        name: item.name,
+                        script: item.script,
+                        ...(item.language !== undefined ? { language: item.language } : {}),
+                        enabled: true,
+                    },
+                    {
+                        record: false,
+                        external: true,
+                        customPersist: true,
+                        ...(item.inputs ? { inputs: item.inputs } : {}),
+                        ...(item.props ? { props: item.props } : {}),
+                        ...(item.hidden ? { hidden: true } : {}),
+                    },
+                );
+                if (h) this.syncedAddedIds.add(h.id);
+            }
+        }
     }
 
     /** The supported natives in picker order: A→Z by title — registration order follows
@@ -1483,33 +1897,74 @@ export class ChartCell {
      * persistence via `registerStatePersistence`). Recording follows the ambient mute:
      * a persistence handler's `restore` runs silently, a user-driven call records.
      */
-    addExternalIndicator(entry: ExternalIndicatorEntry): void {
+    addExternalIndicator(entry: ExternalIndicatorEntry): IndicatorHandle | null {
         const { id, inputs, props, hidden, ...script } = entry;
-        this.addManifestInstance(
+        return this.addManifestInstance(
             { ...script, enabled: true },
-            { external: true, ...(id !== undefined ? { id } : {}), ...(inputs ? { inputs } : {}), ...(props ? { props } : {}), ...(hidden ? { hidden: true } : {}) },
+            {
+                external: true,
+                customPersist: id === undefined && typeof script.script === 'string',
+                ...(id !== undefined ? { id } : {}),
+                ...(inputs ? { inputs } : {}),
+                ...(props ? { props } : {}),
+                ...(hidden ? { hidden: true } : {}),
+            },
         );
+    }
+
+    /** Update an existing script indicator in place on this cell's chart and keep its persisted metadata synced. */
+    async updateExternalIndicator(id: string, next: { name: string; script: string; language?: string }): Promise<CodeUpdateResult> {
+        if (this.destroyed) return { ok: false, error: new Error('[vela] chart cell is destroyed') };
+        const it = this.instances.find((inst) => inst.id === id && inst.handle !== null);
+        if (!it?.handle) {
+            return { ok: false, error: new Error(`[vela] indicator "${id}" is not on this chart`) };
+        }
+        const res = await it.handle.updateCode(next.script);
+        if (res.ok) {
+            it.entry = {
+                ...it.entry,
+                name: next.name,
+                script: next.script,
+                ...(next.language !== undefined ? { language: next.language } : {}),
+            };
+            this.deps.onIndicatorsChanged(this.id);
+            if (!this.applyingIndicatorSync) this.deps.onIndicatorSyncChanged?.(this.id);
+        }
+        return res;
+    }
+
+    /** Whether a script indicator with `id` is currently live on this cell's chart. */
+    hasExternalIndicator(id: string): boolean {
+        return !this.destroyed && this.instances.some((inst) => inst.id === id && inst.handle !== null);
     }
 
     /** Add ONE instance of a manifest entry (repeatable — duplicates are legitimate). */
     addManifestInstance(
         entry: ResolvedIndicator,
-        opts: { record?: boolean; external?: boolean; id?: string; inputs?: Record<string, InputValue>; props?: Record<string, InputValue>; hidden?: boolean } = {},
-    ): void {
-        if (this.destroyed) return;
+        opts: { record?: boolean; external?: boolean; customPersist?: boolean; id?: string; inputs?: Record<string, InputValue>; props?: Record<string, InputValue>; hidden?: boolean } = {},
+    ): IndicatorHandle | null {
+        if (this.destroyed) return null;
         const values = opts.inputs || opts.props ? { inputs: opts.inputs, props: opts.props } : undefined;
         const handle = this.addToChart(entry, values, opts.id);
         // The chart refused the add (a host id already live on it): no instance, no
         // history entry — a ghost row with nothing behind it would be worse than nothing.
-        if (!handle) return;
-        const it: CellInstance = { entry, handle, id: handle.id, ...(opts.external ? { external: true } : {}), ...(values ? { values } : {}) };
+        if (!handle) return null;
+        const it: CellInstance = {
+            entry,
+            handle,
+            id: handle.id,
+            ...(opts.external ? { external: true } : {}),
+            ...(opts.customPersist ? { customPersist: true } : {}),
+            ...(values ? { values } : {}),
+        };
         // A restored `hidden` applies right after the add — the handle is usable
         // synchronously, and hiding suspends the engine session before it spends
         // anything on an indicator the user had tucked away.
         if (opts.hidden) it.handle?.setVisible(false);
         this.instances.push(it);
         this.deps.onIndicatorsChanged(this.id);
-        if (opts.record === false) return;
+        if (!this.applyingIndicatorSync && opts.record !== false) this.deps.onIndicatorSyncChanged?.(this.id);
+        if (opts.record === false) return handle;
         const snapshot = it;
         this.history.push({
             undo: () => this.dropInstance(snapshot),
@@ -1519,6 +1974,7 @@ export class ChartCell {
                 this.deps.onIndicatorsChanged(this.id);
             },
         });
+        return handle;
     }
 
     private removeInstance(index: number): void {
@@ -1564,31 +2020,60 @@ export class ChartCell {
      * re-runs the indicator, and a no-op restore must not flicker every native.
      */
     private applyNativeLedgerEntry(handle: IndicatorHandle, entry: LedgerNativeEntry): void {
-        const wanted = typeof entry === 'string' ? undefined : entry.inputs;
+        this.convergeHandleValues(
+            handle,
+            typeof entry === 'string' ? undefined : entry.inputs,
+            undefined,
+            typeof entry === 'object' && entry.hidden === true,
+        );
+    }
+
+    /** Converge one indicator handle's inputs, props, and visibility to target deltas without redundant re-runs. */
+    private convergeHandleValues(
+        handle: IndicatorHandle | null,
+        wantedInputs?: Record<string, InputValue>,
+        wantedProps?: Record<string, InputValue>,
+        hidden?: boolean,
+    ): void {
+        if (!handle) return;
         if (handle.inputs.length > 0) {
             const current = handle.inputValues();
             const next: Record<string, InputValue> = {};
             for (const schema of handle.inputs) {
-                const target = wanted?.[schema.key] ?? schema.defval;
+                const target = wantedInputs?.[schema.key] ?? schema.defval;
                 if (JSON.stringify(current[schema.key]) !== JSON.stringify(target)) next[schema.key] = target;
             }
             if (Object.keys(next).length > 0) handle.setInputs(next);
-        } else if (wanted) {
+        } else if (wantedInputs) {
             // Schema not exposed (nothing to diff against) — apply the stored values verbatim.
-            handle.setInputs(wanted);
+            handle.setInputs(wantedInputs);
         }
-        const visible = !(typeof entry === 'object' && entry.hidden);
+        if (handle.props.length > 0) {
+            const current = handle.propValues();
+            const next: Record<string, InputValue> = {};
+            for (const schema of handle.props) {
+                const target = wantedProps?.[schema.key] ?? schema.defval;
+                if (JSON.stringify(current[schema.key]) !== JSON.stringify(target)) next[schema.key] = target;
+            }
+            if (Object.keys(next).length > 0) handle.setProps(next);
+        } else if (wantedProps) {
+            handle.setProps(wantedProps);
+        }
+        const visible = !hidden;
         if (handle.visible !== visible) handle.setVisible(visible);
     }
 
     addNative(type: string, opts?: { confirmInputs?: boolean }): boolean {
         const chart = this.inner;
         if (!chart) return false;
+        if (type === 'volume') this.suppressAutoVolume = false;
         const before = new Set(chart.indicators().map((h) => h.id));
         let added: IndicatorHandle | null = chart.addNativeIndicator(type);
         this.syncPresentNatives();
         this.refreshNativeCatalog();
         if (before.has(added.id)) return false;
+        this.deps.onIndicatorsChanged(this.id);
+        if (!this.applyingIndicatorSync) this.deps.onIndicatorSyncChanged?.(this.id);
         this.history.push({
             undo: () => {
                 added?.remove();
@@ -1619,7 +2104,9 @@ export class ChartCell {
         // The undo entry is recorded by the indicator:removed handler — the single site
         // shared with the legend ✕ and the object tree.
         handle.remove();
+        this.syncPresentNatives();
         this.refreshNativeCatalog();
+        this.deps.onIndicatorsChanged(this.id);
     }
 
     /** The chart's native instances, insertion order — the picker's on-chart rows and
@@ -1685,13 +2172,36 @@ export class ChartCell {
      */
     restorePersistedExt(): void {
         if (this.destroyed) return;
-        for (const h of statePersistenceHandlers('cell')) {
-            if (!(h.key in this.extState)) continue;
-            try {
-                this.history.silently(() => h.restore(this.extState[h.key], this.stateContext()));
-            } catch (err) {
-                console.warn(`[vela] state persistence "${h.key}" restore failed:`, err);
+        this.applyingIndicatorSync = true;
+        try {
+            const customRaw = this.extState[CUSTOM_INDICATORS_EXT_KEY];
+            if (Array.isArray(customRaw)) {
+                for (const item of customRaw) {
+                    if (!item || typeof item !== 'object') continue;
+                    const rec = item as Record<string, unknown>;
+                    if (typeof rec.name !== 'string' || typeof rec.script !== 'string') continue;
+                    this.history.silently(() =>
+                        this.addExternalIndicator({
+                            name: rec.name as string,
+                            script: rec.script as string,
+                            ...(typeof rec.language === 'string' ? { language: rec.language } : {}),
+                            ...(rec.inputs && typeof rec.inputs === 'object' ? { inputs: rec.inputs as Record<string, InputValue> } : {}),
+                            ...(rec.props && typeof rec.props === 'object' ? { props: rec.props as Record<string, InputValue> } : {}),
+                            ...(rec.hidden === true ? { hidden: true } : {}),
+                        }),
+                    );
+                }
             }
+            for (const h of statePersistenceHandlers('cell')) {
+                if (!(h.key in this.extState)) continue;
+                try {
+                    this.history.silently(() => h.restore(this.extState[h.key], this.stateContext()));
+                } catch (err) {
+                    console.warn(`[vela] state persistence "${h.key}" restore failed:`, err);
+                }
+            }
+        } finally {
+            this.applyingIndicatorSync = false;
         }
     }
 
@@ -1700,6 +2210,21 @@ export class ChartCell {
      *  handler returning `undefined` withdraws its entry. */
     private dehydrateExt(): Record<string, unknown> | undefined {
         const ext = { ...this.extState };
+        const customIndicators: PersistedCustomIndicator[] = [];
+        for (const it of this.instances) {
+            if (!it.external || !it.customPersist || typeof it.entry.script !== 'string') continue;
+            const d = it.handle ? instanceDeltas(it.handle) : it.values;
+            const hidden = it.handle ? !it.handle.visible : false;
+            customIndicators.push({
+                name: it.entry.name,
+                script: it.entry.script,
+                language: it.entry.language,
+                ...(d ?? {}),
+                ...(hidden ? { hidden: true } : {}),
+            });
+        }
+        if (customIndicators.length > 0) ext[CUSTOM_INDICATORS_EXT_KEY] = customIndicators;
+        else delete ext[CUSTOM_INDICATORS_EXT_KEY];
         for (const h of statePersistenceHandlers('cell')) {
             try {
                 const value = h.serialize(this.stateContext());
@@ -1722,10 +2247,13 @@ export class ChartCell {
      * `applyState`), so chart references, indicator handles, event subscriptions, and
      * the cell host all stay valid.
      */
-    rehydrate(cs: CellState): void {
+    rehydrate(cs: CellState | CellBoot): void {
         if (!this.inner || this.destroyed) return;
         if (cs.priceStyle && cs.priceStyle !== this.requestedPriceStyle) this.setPriceStyle(cs.priceStyle);
         if (cs.watermark !== undefined && cs.watermark !== this.watermarkOn) this.setWatermarkVisible(cs.watermark);
+        if (cs.watermarkPosition !== undefined && cs.watermarkPosition !== this.watermarkPosition) this.setWatermarkPosition(cs.watermarkPosition);
+        if (cs.watermarkOpacity !== undefined && cs.watermarkOpacity !== this.watermarkOpacity) this.setWatermarkOpacity(cs.watermarkOpacity);
+        if (cs.watermarkSize !== undefined && cs.watermarkSize !== this.watermarkSize) this.setWatermarkSize(cs.watermarkSize);
         if (cs.replayWatermark !== undefined && cs.replayWatermark !== this.replayWatermarkOn) this.setReplayWatermarkVisible(cs.replayWatermark);
         if (cs.indicatorTitles !== undefined && cs.indicatorTitles !== this.indicatorTitlesOn) this.setIndicatorTitlesVisible(cs.indicatorTitles);
         if (cs.indicatorValues !== undefined && cs.indicatorValues !== this.indicatorValuesOn) this.setIndicatorValuesVisible(cs.indicatorValues);
@@ -1746,7 +2274,7 @@ export class ChartCell {
         const symbol = prefixedSymbol(cs);
         const session = normalizeSession(cs.session) ?? 'regular';
         const bars = typeof cs.bars === 'number' && Number.isFinite(cs.bars) && cs.bars > 0 ? cs.bars : 0;
-        const next: { symbol?: string; timeframe?: string; bars?: number; session?: MarketSession } = {};
+        const next: { symbol?: string; timeframe?: string; bars?: number; session?: MarketSession; visibleRange?: { from: number; to: number } } = {};
         if (symbol && symbol !== this.symbol) next.symbol = symbol;
         const timeframe = cs.timeframe || this.requestedTimeframe;
         if (this.fallback && (next.symbol !== undefined || timeframe !== this.requestedTimeframe)) {
@@ -1765,7 +2293,18 @@ export class ChartCell {
             this.state.bars = bars;
             next.bars = Math.max(bars, this.rangeBars);
         }
-        if (Object.keys(next).length > 0) void this.inner.setMarket(next);
+        const nextRange =
+            cs.visibleRange && typeof cs.visibleRange === 'object'
+                ? { from: cs.visibleRange.from, to: cs.visibleRange.to }
+                : undefined;
+        if (Object.keys(next).length > 0) {
+            if (nextRange) next.visibleRange = nextRange;
+            this.lastVisibleRange = nextRange;
+            void this.inner.setMarket(next);
+        } else if (nextRange) {
+            this.lastVisibleRange = nextRange;
+            this.inner.setVisibleRange(nextRange);
+        }
         // The drawings round-trip (untrusted input too) once the switch has STARTED: a chart
         // whose drawings belong to its symbol drops them as a symbol switch starts, and the
         // document's drawings are the ones of the market it names.
@@ -1781,13 +2320,23 @@ export class ChartCell {
         const live = this.inner?.market;
         const ext = this.inner ? this.dehydrateExt() : Object.keys(this.extState).length > 0 ? { ...this.extState } : undefined;
         const statuslineParts = this.statusPrefs().parts;
+        const vr = this.inner?.getVisibleRange() ?? this.lastVisibleRange;
+        const visibleRange =
+            vr && Number.isFinite(vr.from) && Number.isFinite(vr.to) && vr.to > vr.from
+                ? { from: vr.from, to: vr.to }
+                : undefined;
+        const { visibleRange: _seedVr, data: _seedData, ...baseState } = this.state;
         return {
-            ...this.state,
+            ...baseState,
             // The REQUESTED timeframe while a fallback shows another: a reload asks for it again.
             ...(live ? { symbol: live.symbol, provider: live.provider, timeframe: this.fallback && live.symbol === this.fallback.symbol && live.timeframe === this.fallback.timeframe ? this.state.timeframe : live.timeframe } : {}),
+            ...(visibleRange ? { visibleRange } : {}),
             // The CHOSEN style while the symbol's data shows a fallback: a reload draws it again.
             priceStyle: this.requestedPriceStyle,
             watermark: this.watermarkOn,
+            watermarkPosition: this.watermarkPosition,
+            watermarkOpacity: this.watermarkOpacity,
+            watermarkSize: this.watermarkSize,
             replayWatermark: this.replayWatermarkOn,
             indicatorTitles: this.indicatorTitlesOn,
             indicatorValues: this.indicatorValuesOn,
@@ -1821,9 +2370,50 @@ export class ChartCell {
         };
     }
 
+    private syncPriceAlerts(): void {
+        if (!this.inner || this.destroyed) return;
+        const globalSound = isPriceAlertSoundEnabled();
+        const alerts = this.symbol ? listPriceAlerts(this.symbol) : [];
+        this.inner.renderer.setPriceAlerts?.(
+            alerts.map((a) => ({ id: a.id, price: a.price, triggered: a.triggered, sound: globalSound && a.sound !== false })),
+        );
+    }
+
+    private checkPriceAlertCrossings(bar: OHLCV): void {
+        if (this.destroyed || !this.symbol) return;
+        const prevPrice = this.lastAlertBarPrice;
+        const prevTime = this.lastAlertBarTime;
+        this.lastAlertBarPrice = bar.close;
+        this.lastAlertBarTime = bar.time;
+        const alerts = listPriceAlerts(this.symbol);
+        if (alerts.length === 0) return;
+        const isNewBar = prevTime !== null && bar.time !== prevTime;
+        const globalSound = isPriceAlertSoundEnabled();
+        for (const a of alerts) {
+            if (a.triggered) continue;
+            const crossedByClose =
+                prevPrice !== null &&
+                ((prevPrice < a.price && bar.close >= a.price) ||
+                    (prevPrice > a.price && bar.close <= a.price) ||
+                    (bar.close === a.price && prevPrice !== a.price));
+            const crossedByWick = isNewBar && bar.low <= a.price && bar.high >= a.price;
+            if (!crossedByClose && !crossedByWick) continue;
+            markPriceAlertTriggered(a.id);
+            if (globalSound && a.sound !== false) playPriceAlertSound();
+            const priceText = String(Number(a.price.toFixed(6)));
+            this.deps.onPriceAlertTriggered?.(this.id, {
+                title: textOf(this.inner?.i18n, TEXT.priceAlertTitle),
+                message: textOf(this.inner?.i18n, TEXT.priceAlertCrossed, { price: priceText }),
+                time: bar.time,
+            });
+        }
+    }
+
     destroy(): void {
         this.destroyed = true;
         this.offMarket();
+        for (const off of this.priceAlertUnsubs) off();
+        this.priceAlertUnsubs.length = 0;
         this.cellControls.destroy();
         this.contextMenu.destroy();
         this.history.destroy();

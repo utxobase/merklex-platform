@@ -268,12 +268,32 @@ const injectStyles = defineStyles(
             @keyframes vela-dialog-in {
                 from {
                     opacity: 0;
-                    transform: translateY(6px) scale(0.98);
+                    transform: translateY(10px) scale(0.95);
                 }
                 to {
                     opacity: 1;
                     transform: translateY(0) scale(1);
                 }
+            }
+            [data-slot='dialog-content'][data-closing] {
+                animation: vela-dialog-out ${t.dur.med} ${t.ease} forwards;
+            }
+            [data-slot='dialog-backdrop'][data-closing] {
+                animation: vela-backdrop-out ${t.dur.med} ease forwards;
+            }
+            @keyframes vela-dialog-out {
+                from {
+                    opacity: 1;
+                    transform: translateY(0) scale(1);
+                }
+                to {
+                    opacity: 0;
+                    transform: translateY(8px) scale(0.97);
+                }
+            }
+            @keyframes vela-backdrop-out {
+                from { opacity: 1; }
+                to { opacity: 0; }
             }
         }
     `,

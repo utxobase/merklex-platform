@@ -19,10 +19,10 @@
  *  independent). After a reload, every drawing is unpaired again. `style` mirrors
  *  the chart's presentation settings — the Canvas and Scales-and-lines slice of the
  *  renderer config plus the status-line display prefs — onto same-group cells. */
-export type SyncKind = 'viewport' | 'symbol' | 'timeframe' | 'crosshair' | 'drawings' | 'style';
+export type SyncKind = 'viewport' | 'symbol' | 'timeframe' | 'crosshair' | 'drawings' | 'style' | 'indicators';
 
 /** Every linkable dimension — the one list the codec and both shells iterate. */
-export const SYNC_KINDS = ['viewport', 'symbol', 'timeframe', 'crosshair', 'drawings', 'style'] as const;
+export const SYNC_KINDS = ['viewport', 'symbol', 'timeframe', 'crosshair', 'drawings', 'style', 'indicators'] as const;
 
 /**
  * One link's configuration: `false`/absent = off; `true` = ALL cells linked (one
@@ -38,6 +38,7 @@ export interface SyncOptions {
     crosshair?: SyncSetting;
     drawings?: SyncSetting;
     style?: SyncSetting;
+    indicators?: SyncSetting;
 }
 
 /** Splitter track weights along each grid axis. */
@@ -84,10 +85,18 @@ export interface CellState {
     timeframe?: string;
     priceStyle?: string;
     bars?: number;
+    /** Last visible bar window `{ from, to }` in ms, so charts reopen where the user left off. */
+    visibleRange?: { from: number; to: number };
     /** Trading session shown (`'extended'` persisted; absent = regular, the default). */
     session?: string;
     /** Symbol watermark visibility — a per-chart display pref. */
     watermark?: boolean;
+    /** Watermark anchor inside the price pane. */
+    watermarkPosition?: 'bottom-left' | 'center' | 'top-left' | 'top-right' | 'bottom-right';
+    /** Watermark opacity (0.03–0.6). */
+    watermarkOpacity?: number;
+    /** Watermark relative size ('sm' | 'md' | 'lg'). */
+    watermarkSize?: 'sm' | 'md' | 'lg';
     /** The "Replay" line under the watermark while replaying — a per-chart display pref. */
     replayWatermark?: boolean;
     /** Indicator titles (the in-chart legend rows) visibility — a per-chart display pref. */
@@ -147,10 +156,15 @@ export interface WorkspaceState {
     favorites?: string[];
     /** Favorite timeframes (the topbar's quick-switch chips) — a SHARED preference. */
     timeframeFavorites?: string[];
+    /** Favorite chart styles in the topbar's style menu. */
+    priceStyleFavorites?: string[];
     /** The drawing tools' remembered settings, magnet and stay mode — a SHARED preference. */
     drawingTools?: DrawingToolsState;
     /** The docked side panels: which one is open, and the widths the user dragged. */
+    /** Docked panels state. */
     panels?: PanelsState;
+    /** Right-sidebar alternating icon colors (`odd` = 1st, 3rd, …; `even` = 2nd, 4th, …). */
+    sidebarColors?: { odd?: string; even?: string };
     /** Per-chart state, one entry per SLOT (a single `c1` entry for the widget).
      *  Ids are unique — the codec drops id-less entries and keeps the LAST duplicate. */
     charts: ChartState[];
@@ -215,6 +229,10 @@ export function sanitizeState(doc: unknown): WorkspaceState | null {
         const favs = d.timeframeFavorites.filter((f): f is string => typeof f === 'string');
         if (favs.length > 0) out.timeframeFavorites = favs;
     }
+    if (Array.isArray(d.priceStyleFavorites)) {
+        const favs = d.priceStyleFavorites.filter((f): f is string => typeof f === 'string');
+        if (favs.length > 0) out.priceStyleFavorites = favs;
+    }
     const tools = sanitizeDrawingTools(d.drawingTools);
     if (tools) out.drawingTools = tools;
     const sync = sanitizeSync(d.sync);
@@ -223,6 +241,13 @@ export function sanitizeState(doc: unknown): WorkspaceState | null {
     if (tracks) out.trackSizes = tracks;
     const panels = sanitizePanels(d.panels);
     if (panels) out.panels = panels;
+    if (d.sidebarColors != null && typeof d.sidebarColors === 'object' && !Array.isArray(d.sidebarColors)) {
+        const sc = d.sidebarColors as Record<string, unknown>;
+        const cleaned: { odd?: string; even?: string } = {};
+        if (typeof sc.odd === 'string' && sc.odd.trim()) cleaned.odd = sc.odd.trim();
+        if (typeof sc.even === 'string' && sc.even.trim()) cleaned.even = sc.even.trim();
+        if (cleaned.odd || cleaned.even) out.sidebarColors = cleaned;
+    }
     const ext = sanitizeExt(d.ext);
     if (ext) out.ext = ext;
     return out;
@@ -296,8 +321,25 @@ function sanitizeCell(raw: unknown): CellState | null {
     if (typeof c.timeframe === 'string') out.timeframe = c.timeframe;
     if (typeof c.priceStyle === 'string') out.priceStyle = c.priceStyle;
     if (typeof c.bars === 'number' && Number.isFinite(c.bars) && c.bars > 0) out.bars = c.bars;
+    if (
+        c.visibleRange != null &&
+        typeof c.visibleRange === 'object' &&
+        typeof (c.visibleRange as { from?: unknown }).from === 'number' &&
+        typeof (c.visibleRange as { to?: unknown }).to === 'number' &&
+        Number.isFinite((c.visibleRange as { from: number }).from) &&
+        Number.isFinite((c.visibleRange as { to: number }).to) &&
+        (c.visibleRange as { to: number }).to > (c.visibleRange as { from: number }).from
+    ) {
+        out.visibleRange = {
+            from: (c.visibleRange as { from: number }).from,
+            to: (c.visibleRange as { to: number }).to,
+        };
+    }
     if (c.session === 'regular' || c.session === 'extended') out.session = c.session;
     if (typeof c.watermark === 'boolean') out.watermark = c.watermark;
+    if (c.watermarkPosition === 'bottom-left' || c.watermarkPosition === 'center' || c.watermarkPosition === 'top-left' || c.watermarkPosition === 'top-right' || c.watermarkPosition === 'bottom-right') out.watermarkPosition = c.watermarkPosition;
+    if (typeof c.watermarkOpacity === 'number' && Number.isFinite(c.watermarkOpacity)) out.watermarkOpacity = Math.max(0.03, Math.min(0.6, c.watermarkOpacity));
+    if (c.watermarkSize === 'sm' || c.watermarkSize === 'md' || c.watermarkSize === 'lg') out.watermarkSize = c.watermarkSize;
     if (typeof c.replayWatermark === 'boolean') out.replayWatermark = c.replayWatermark;
     if (typeof c.indicatorTitles === 'boolean') out.indicatorTitles = c.indicatorTitles;
     if (typeof c.indicatorValues === 'boolean') out.indicatorValues = c.indicatorValues;

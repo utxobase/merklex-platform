@@ -1,4 +1,4 @@
-import type { IChartRenderer, VisibleRange } from '../ports/IChartRenderer';
+import type { IChartRenderer, VisibleRange, VisibleRangeOptions } from '../ports/IChartRenderer';
 import type { MarketDataFeed, BarRange, SymbolFacts, SymbolInfo } from '../ports/MarketDataFeed';
 import type { ScriptingEngine, ExecutionMarket, VisibleBarRange, BarsChangeReason, PreparedScript } from '../ports/ScriptingEngine';
 import type { Unsubscribe } from '../util/types';
@@ -7,7 +7,7 @@ import type { IndicatorModel } from '../model/indicator';
 import type { ValuePatch, SeriesValueDelta } from '../model/patch';
 import { isLineLikeSeries } from '../model/series';
 import type { InputSchema, InputValue } from '../model/inputs';
-import type { VelaTheme, MarketConfig, MarketSwitch, MarketSnapshot, AddIndicatorOptions, PriceStyle, MoveTarget, PaneInfo } from '../options';
+import type { VelaTheme, ThemeId, MarketConfig, MarketSwitch, MarketSnapshot, AddIndicatorOptions, PriceStyle, MoveTarget, PaneInfo } from '../options';
 import type { PaneController } from '../PanesControl';
 import type { PaneAction } from '../ports/IChartRenderer';
 import type { CodeUpdateResult, IndicatorHandle } from '../IndicatorHandle';
@@ -39,7 +39,7 @@ import { parseSymbol } from '../../data/ProviderRegistry';
 import { isDataUnavailableError, type DataUnavailableError } from '../data-unavailable';
 import { barTransformFor, parseExtendedTicker, type BarTransform } from '../price-styles/BarTransform';
 import { chartType, type SeriesDataEngine } from '../../chart-types/registry';
-import { resolveTheme } from '../theme';
+import { applyThemeContrast, clampThemeContrast, DEFAULT_THEME_CONTRAST, resolveTheme, themeIdOf, themesEqual } from '../theme';
 import { englishTranslator } from '../i18n/translator';
 import { textOf } from '../i18n/text';
 import type { Translator } from '../i18n/types';
@@ -50,6 +50,7 @@ export interface ResolvedConfig {
     market: MarketConfig;
     live: boolean;
     theme: VelaTheme;
+    themeId?: ThemeId;
     /** Language used when `addIndicator` doesn't specify one. */
     defaultLanguage: string;
     /** Interactive user-drawings configuration (toolbar/tools/groups). */
@@ -158,6 +159,9 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     private activeEngineStyle: string | null = null;
     /** The chart's current price style (tracked from the renderer's change events + initial read). */
     private priceStyle: PriceStyle = 'candles';
+    private baseTheme: VelaTheme;
+    private themeIdValue: ThemeId;
+    private themeContrastValue = DEFAULT_THEME_CONTRAST;
     private priceStyleWillChangeUnsub: Unsubscribe | null = null;
     private readonly readyPromise: Promise<void>;
     private unresolvedUnsub: Unsubscribe | null = null;
@@ -254,7 +258,10 @@ private replayBackfillTarget: number | null = null;
         // Register the construction-time engines (bulk sugar for registerEngine).
         for (const engine of engines) this.registerEngine(engine.language, engine);
         this.defaultLanguage = config.defaultLanguage;
+        this.baseTheme = config.theme;
+        this.themeIdValue = config.themeId ?? themeIdOf(config.theme);
         this.renderer.mount(container, config.theme);
+        this.renderer.setThemeContrastState?.(this.themeContrastValue, this.themeIdValue);
         // The renderer's in-chart settings dialog reports edits here → re-run that indicator.
         this.renderer.onInputChange((e) =>
             e.kind === 'prop' ? this.applyProps(e.indicatorId, { [e.key]: e.value }) : this.applyInputs(e.indicatorId, { [e.key]: e.value }),
@@ -282,7 +289,8 @@ private replayBackfillTarget: number | null = null;
         this.renderer.onMoveIndicator?.((id, target) => this.moveIndicator(id, target));
         // The renderer's in-chart theme control (settings dialog Canvas → Theme) reports a
         // request here — the core owns the canonical theme, applies it, and announces it.
-        this.renderer.onThemeSelect?.((name) => this.setTheme(resolveTheme(name)));
+        this.renderer.onThemeSelect?.((name) => this.setTheme(resolveTheme(name), name));
+        this.renderer.onThemeContrastSelect?.((contrast) => this.setThemeContrast(contrast));
         // Pan/zoom → re-run ONLY visible-range-dependent scripts (e.g. visible-range
         // volume profile) with the new window. Debounced so a drag re-runs once.
         this.viewportUnsub = this.renderer.onViewportChange((range) => this.onViewportChange(range));
@@ -460,9 +468,10 @@ private replayBackfillTarget: number | null = null;
         }
         const gen = this.generation;
         this.lazyLoadingHistory = true;
+        let loadedMore = false;
         try {
             const oldest = this.rawBars[0]!.time;
-            const step = 500;
+            const step = 1000;
             const chunk = await this.feed.loadRange(this.config.market, {
                 to: oldest,
                 limit: step + 1,
@@ -479,11 +488,14 @@ private replayBackfillTarget: number | null = null;
                     return;
                 }
             }
+            loadedMore = true;
             if (this.replayQueue) {
                 this.mergeHistoryIntoReplay(head);
             } else {
                 this.setBarSeries([...head, ...this.rawBars], { preserveView: true });
-                this.notifySessionsBars('backfill');
+                // Unless a full-depth backfill is actively streaming more chunks, this prepend
+                // IS complete — notify with 'complete' so engines re-run over the extended history.
+                this.notifySessionsBars(this.historyState === 'backfill' ? 'backfill' : 'complete');
             }
             this.events.emit('history:progress', { loaded: this.rawBars.length, target: this.rawBars.length });
         } catch (e) {
@@ -493,6 +505,17 @@ private replayBackfillTarget: number | null = null;
         } finally {
             if (this.generation === gen) {
                 this.lazyLoadingHistory = false;
+                if (
+                    loadedMore &&
+                    !this.hitGenesis &&
+                    !this.switchingMarket &&
+                    this.visibleRange &&
+                    this.rawBars.length > 0 &&
+                    Boolean(this.config.market.lazyHistory || this.replayQueue !== null) &&
+                    this.visibleRange.left <= this.rawBars[0]!.time + 50 * this.barIntervalMs()
+                ) {
+                    void this.lazyLoadOlderHistory();
+                }
             }
         }
     }
@@ -683,8 +706,25 @@ private replayBackfillTarget: number | null = null;
             this.setBarSeries(full, { preserveView: true });
             this.completeHistory('depth');
         } else {
-            const bars = await this.feed.load(market);
+            let bars = await this.feed.load(market);
             if (this.generation !== gen) return;
+            if (!market.data?.length && initialRange && typeof initialRange === 'object' && this.feed.loadRange && bars.length > 0 && bars[0]!.time > initialRange.from) {
+                const maxBars = Math.max(requested, 20_000);
+                let chunks = 0;
+                while (bars.length < maxBars && bars[0]!.time > initialRange.from && chunks < 10) {
+                    chunks += 1;
+                    try {
+                        const older = await this.feed.loadRange(market, { to: bars[0]!.time - 1, limit: 1000 });
+                        if (this.generation !== gen) return;
+                        const prevOldest = bars[0]!.time;
+                        const prefix = older.filter((b) => b.time < prevOldest);
+                        if (prefix.length === 0) break;
+                        bars = [...prefix, ...bars];
+                    } catch {
+                        break;
+                    }
+                }
+            }
             this.setBarSeries(bars);
             if (opts.firstLoad) this.activateBarLayers();
             this.completeHistory('depth');
@@ -781,7 +821,7 @@ private replayBackfillTarget: number | null = null;
             // exactly like a timeframe change; the cache keys the sessions apart.
             (next.session !== undefined && next.session !== m.session) ||
             next.data !== undefined;
-        const depthChanged = next.bars !== undefined && next.bars !== m.bars;
+        const depthChanged = next.bars !== undefined && (next.bars !== m.bars || (this.replayBackfillTarget !== null && this.rawBars.length < next.bars));
         // A switch that keeps the symbol and its clock (timeframe, session) carries a running
         // replay over: the new series is cut where the old one stood — see `carryReplay`.
         const sameClock =
@@ -811,7 +851,6 @@ private replayBackfillTarget: number | null = null;
         if (replayCarry && this.replayQueue) {
             this.endReplay(null, { restore: false, resume: false }); // silent: the replay resumes on the new series
             const depth = this.replayDepth;
-            this.replayDepth = null;
             if (depth && next.bars === undefined) {
                 if (depth.bars === undefined) delete m.bars;
                 else m.bars = depth.bars;
@@ -889,6 +928,18 @@ private replayBackfillTarget: number | null = null;
             if (next.timeframe !== undefined) m.timeframe = next.timeframe;
             if (next.bars !== undefined) m.bars = next.bars;
             if (next.session !== undefined) m.session = next.session;
+            // A lower-timeframe replay must load its cut point before the first paint.
+            // Otherwise the newest bars flash on screen while a second request backfills
+            // to the replay clock, making a 1D → 5m switch look like it jumped forward.
+            if (replayCarry) {
+                // A replay that began within the already-loaded window does not normally
+                // borrow depth. This preload does, so retain the user's actual setting for
+                // both a normal replay exit and a stop during the switch.
+                this.replayDepth ??= { bars: m.bars };
+                const replayFrom = replayCarry.revealedEnd - this.barIntervalMs();
+                const replayBars = Math.min(Math.ceil((Date.now() - replayFrom) / this.barIntervalMs()) + 50, 10_000);
+                if (replayBars > (m.bars ?? 500)) m.bars = replayBars;
+            }
             // Carrying the window is not enough — the incoming series must REACH it, or
             // the viewport clamp throws the user somewhere else (sessions cover very
             // different wall-clock spans for the same bar count: an RTH tape reaches
@@ -977,6 +1028,7 @@ private replayBackfillTarget: number | null = null;
         // to wait for: the cut is synchronous); its restart of every consumer over the cut
         // replaces the one below, and live updates stay off. A point OLDER than the new bars
         // has to deepen first — the switch completes as usual and the replay resumes after.
+        if (replayCarry?.cancelled) this.restoreCancelledReplayCarry();
         const carry = replayCarry && !replayCarry.cancelled ? replayCarry : null; // stopped during the load ⇒ gone
         const carryFrom = carry ? carry.revealedEnd - this.barIntervalMs() : 0;
         const carryNow = carry != null && this.rawBars.length > 0 && carryFrom >= this.rawBars[0]!.time;
@@ -1108,7 +1160,7 @@ private async backfillHistory(gen: number, requested: number): Promise<void> {
             this.rawBars.length > 0 &&
             (replayTarget !== null
                 ? this.rawBars[0]!.time > replayTarget
-                : this.rawBars.length < requested)
+                : this.rawBars.length + (this.replayQueue?.length ?? 0) < requested)
         ) {
             const remaining = requested - this.rawBars.length;
             const step = CHUNK_BARS;
@@ -1331,16 +1383,43 @@ replayStepBack(): boolean {
      * history to wait for cuts synchronously (an async function runs up to its first await).
      */
     private resumeCarriedReplay(start: Promise<void>, carry: { playing: boolean; cancelled: boolean }): boolean {
-        if (this.replayQueue && this.replayCarrying === carry) this.replayCarrying = null; // back already
+        if (this.replayQueue !== null) {
+            if (this.replayCarrying === carry) this.replayCarrying = null;
+            if (carry.cancelled) {
+                this.restoreCancelledReplayCarry();
+            } else if (carry.playing) {
+                this.replayPlay();
+            }
+            return true;
+        }
         void start.then(() => {
             if (this.replayCarrying === carry) this.replayCarrying = null;
-            if (carry.cancelled) return; // stopped or superseded meanwhile — already announced
-if (!this.replayQueue) {
-    this.events.emit('replay:end', { reason: 'market' });
-    this.startLive();
-}            else if (carry.playing) this.replayPlay();
+            if (carry.cancelled) {
+                this.restoreCancelledReplayCarry();
+                return; // stopped or superseded meanwhile — already announced
+            }
+            if (!this.replayQueue) {
+                this.events.emit('replay:end', { reason: 'market' });
+                this.startLive();
+            } else if (carry.playing) this.replayPlay();
         });
-        return this.replayQueue !== null;
+        return false;
+    }
+
+    /** Restore the normal depth after a replay was stopped while its next timeframe loaded. */
+    private restoreCancelledReplayCarry(): void {
+        // The switch may have temporarily loaded additional bars to reach the replay cut
+        // point. A stop while that load is pending must not leave that preload on live chart.
+        const depth = this.replayDepth;
+        this.replayDepth = null;
+        if (!depth) return;
+        if (depth.bars === undefined) delete this.config.market.bars;
+        else this.config.market.bars = depth.bars;
+        const keep = depth.bars ?? 500;
+        if (this.rawBars.length > keep) {
+            this.setBarSeries(this.rawBars.slice(-keep));
+            this.restartBarConsumers({ blank: false });
+        }
     }
 
     replayStepUpdate(): boolean {
@@ -1373,13 +1452,19 @@ if (!this.replayQueue) {
     }
 
     replayPlay(intervalMs?: number): void {
-        if (!this.replayQueue) return;
         if (intervalMs !== undefined) {
             if (!(Number.isFinite(intervalMs) && intervalMs > 0)) {
                 console.warn(`[vela] chart.replay.play(${intervalMs}) ignored — the interval must be a positive number of ms`);
                 return;
             }
             this.replayIntervalMs = intervalMs;
+        }
+        if (!this.replayQueue) {
+            if (this.replayCarrying && !this.replayCarrying.cancelled) {
+                this.replayCarrying.playing = true;
+                this.events.emit('replay:play', { intervalMs: this.replayIntervalMs });
+            }
+            return;
         }
         this.clearReplayTimer();
         this.replayPlaying = true;
@@ -1389,6 +1474,13 @@ if (!this.replayQueue) {
     }
 
     replayPause(): void {
+        if (this.replayCarrying) {
+            if (this.replayCarrying.playing) {
+                this.replayCarrying.playing = false;
+                this.events.emit('replay:pause', undefined);
+            }
+            if (!this.replayPlaying) return;
+        }
         if (!this.replayPlaying) return;
         this.clearReplayTimer();
         this.events.emit('replay:pause', undefined);
@@ -1563,7 +1655,7 @@ if (!this.replayQueue) {
         if (newer < bars.length) queue.push(...bars.slice(newer));
         if (older > 0) {
             this.setBarSeries([...bars.slice(0, older), ...this.rawBars], { preserveView: true });
-            this.notifySessionsBars('backfill');
+            this.notifySessionsBars(this.historyState === 'backfill' ? 'backfill' : 'complete');
         }
     }
 
@@ -1973,7 +2065,8 @@ if (!this.replayQueue) {
         this.events.emit('bar', bar);
         // During a backfill a tick is tagged 'backfill' too — policy-A sessions hold their
         // run either way, and the eventual 'complete' run reads the tick from the array.
-        if (notify) this.notifySessionsBars(this.historyState === 'backfill' ? 'backfill' : undefined);
+        // An active replay already cut the tape at the cursor, so revealed bars run immediately.
+        if (notify) this.notifySessionsBars(this.historyState === 'backfill' && this.replayQueue === null ? 'backfill' : undefined);
     }
 
     /**
@@ -2009,7 +2102,7 @@ if (!this.replayQueue) {
             native.instance.onBars();
             return;
         }
-        if (this.historyState === 'backfill') return;
+        if (this.historyState === 'backfill' && this.replayQueue === null) return;
         if (native.heldForHistory) {
             native.heldForHistory = false;
             const handle = this.handles.get(record.id);
@@ -2022,7 +2115,7 @@ if (!this.replayQueue) {
     /** Start the natives still held for a history that has completed without poking them
      *  (a depth-only switch finishes its trim while the switch gates every poke). */
     private releaseHeldNatives(): void {
-        if (this.historyState === 'backfill') return;
+        if (this.historyState === 'backfill' && this.replayQueue === null) return;
         for (const record of this.registry.all()) {
             if (record.native?.heldForHistory && !record.hidden) this.pokeNative(record);
         }
@@ -2471,13 +2564,39 @@ if (!this.replayQueue) {
      * when the resolved theme is already active — which also breaks the echo when a host
      * reacts to `theme:changed` by calling back into `setTheme`.
      */
-    setTheme(theme: VelaTheme): void {
-        const cur = this.config.theme;
-        const keys = new Set([...Object.keys(theme), ...Object.keys(cur)] as Array<keyof VelaTheme>);
-        if ([...keys].every((k) => theme[k] === cur[k])) return;
-        this.config.theme = theme;
-        this.renderer.setTheme(theme);
-        this.events.emit('theme:changed', theme);
+    setTheme(theme: VelaTheme, explicitId?: ThemeId): void {
+        this.baseTheme = theme;
+        this.themeIdValue = explicitId ?? themeIdOf(theme);
+        const effective = applyThemeContrast(theme, this.themeContrastValue);
+        this.renderer.setThemeContrastState?.(this.themeContrastValue, this.themeIdValue);
+        if (themesEqual(effective, this.config.theme)) return;
+        this.config.theme = effective;
+        this.renderer.setTheme(effective);
+        this.events.emit('theme:changed', effective);
+    }
+
+    getThemeId(): ThemeId {
+        return this.themeIdValue;
+    }
+
+    getThemeContrast(): number {
+        return this.themeContrastValue;
+    }
+
+    setThemeContrast(contrast: number): void {
+        const next = clampThemeContrast(contrast);
+        if (next === this.themeContrastValue) return;
+        this.themeContrastValue = next;
+        this.renderer.setThemeContrastState?.(next, this.themeIdValue);
+        const effective = applyThemeContrast(this.baseTheme, next);
+        if (!themesEqual(effective, this.config.theme)) {
+            this.config.theme = effective;
+            this.renderer.setTheme(effective);
+            this.events.emit('theme:contrast', next);
+            this.events.emit('theme:changed', effective);
+            return;
+        }
+        this.events.emit('theme:contrast', next);
     }
 
     /** The current visible time range (left/right bar times), or null before data loads. */
@@ -2486,8 +2605,8 @@ if (!this.replayQueue) {
     }
 
     /** Set the visible time range explicitly (epoch-ms `from`/`to`). */
-    setVisibleRange(range: VisibleRange): void {
-        this.renderer.setVisibleRange(range);
+    setVisibleRange(range: VisibleRange, opts?: VisibleRangeOptions): void {
+        this.renderer.setVisibleRange(range, opts);
     }
 
     /** Pan by a fraction of the visible width (positive ⇒ toward the latest bars).
@@ -2507,9 +2626,9 @@ if (!this.replayQueue) {
     /** Frame a named preset (e.g. `'1M'`, `'YTD'`, `'ALL'`) over the loaded bars. Every
      *  preset ends on the newest bar, so the frame keeps the configured right margin past it
      *  (as scroll-to-latest and the first fit do) — "Reset chart view" frames `'ALL'`. */
-    setVisibleRangePreset(preset: VisibleRangePreset): void {
+    setVisibleRangePreset(preset: VisibleRangePreset, opts?: { animate?: boolean }): void {
         const range = presetToRange(preset, this.bars);
-        if (range) this.renderer.setVisibleRange(range, { rightMargin: true });
+        if (range) this.renderer.setVisibleRange(range, { rightMargin: true, ...(opts?.animate ? { animate: true } : {}) });
     }
 
     destroy(): void {
@@ -2633,8 +2752,9 @@ if (!this.replayQueue) {
                 visibleRange: this.currentVisibleRange(),
                 mode,
                 // Mid-backfill session starts (add / re-show / price-style re-execute) let the
-                // ENGINE decide whether to run now or hold for the 'complete' notification.
-                historyState: this.historyState,
+                // ENGINE decide whether to run now or hold for the 'complete' notification —
+                // except during bar replay, where the cut tape must execute immediately.
+                historyState: this.replayQueue !== null ? 'complete' : this.historyState,
             },
             {
                 onModel: (model) => {
@@ -2701,7 +2821,7 @@ if (!this.replayQueue) {
             if (!record?.native || record.hidden) return; // removed/hidden during the await
             const native = record.native;
             if (native.started) return; // a release raced another start of the same instance
-            if (native.descriptor.waitsForHistory && this.historyState === 'backfill') {
+            if (native.descriptor.waitsForHistory && this.historyState === 'backfill' && this.replayQueue === null) {
                 native.heldForHistory = true;
                 this.mountNativePlaceholder(id, record);
                 return;

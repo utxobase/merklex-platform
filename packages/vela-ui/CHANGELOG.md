@@ -3,6 +3,12 @@
 All notable changes to `@luxalgo/vela-ui`, newest first. Vela's own changes, including how it
 uses the kit, are in [Vela's changelog](../../CHANGELOG.md).
 
+## [Unreleased]
+
+### Changed
+
+- **Rounder default shapes and richer surface animations.** Increased default radius and motion duration tokens (`radius-sm`/`md`/`lg` and `dur-fast`/`med`), added tactile press-scale feedback on buttons, toggles, tabs, switches, and checkboxes, added hover lift on clickable cards, added entrance and exit animations across dialogs, drawers, popovers, and dropdown menus, and staggered menu and select list items on open.
+
 ## [0.4.4]
 
 ### Fixed

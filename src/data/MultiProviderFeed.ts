@@ -58,6 +58,8 @@ export class MultiProviderFeed implements MarketDataFeed {
     }
 
     resolveSymbol(raw: string): Resolved | null {
+        const cross = syntheticCross(raw);
+        if (cross) return { provider: 'synthetic', ticker: cross.ticker };
         return this.registry.resolve(raw, { default: this.primaryProvider });
     }
 
@@ -93,7 +95,10 @@ export class MultiProviderFeed implements MarketDataFeed {
     }
 
     symbols(name?: string): SymbolDescriptor[] {
-        return this.registry.symbolsOf(name);
+        const listed = this.registry.symbolsOf(name);
+        if (name?.toLowerCase() === 'synthetic') return this.registry.symbolsOf().length > 0 ? [...SYNTHETIC_CROSSES] : [];
+        if (name === undefined && listed.length > 0) return [...SYNTHETIC_CROSSES, ...listed];
+        return listed;
     }
 
     /** Told when a symbol stays unservable by everything registered (the load is parked). */
@@ -167,6 +172,7 @@ export class MultiProviderFeed implements MarketDataFeed {
 
     async load(cfg: MarketConfig): Promise<OHLCV[]> {
         if (cfg.data && cfg.data.length > 0) return cfg.data;
+        if (syntheticCross(cfg.symbol ?? '')) return this.loadSyntheticCross(cfg);
         const resolved = await this.registry.whenResolvable(rawSymbol(cfg), { default: this.primaryProvider });
         // The chart's provider FOLLOWS its market: after a switch to another venue, bare
         // secondary symbols and the metadata/capability probes must default to the venue now on
@@ -181,6 +187,11 @@ export class MultiProviderFeed implements MarketDataFeed {
     /** Progressive twin of {@link load} — same resolution, the cache streams the batches. */
     async loadProgressive(cfg: MarketConfig, onBatch: (bars: OHLCV[]) => void, opts?: { signal?: AbortSignal }): Promise<OHLCV[] | null> {
         if (cfg.data && cfg.data.length > 0) return cfg.data;
+        if (syntheticCross(cfg.symbol ?? '')) {
+            const bars = await this.loadSyntheticCross(cfg);
+            if (!opts?.signal?.aborted) onBatch(bars);
+            return bars;
+        }
         const resolved = await this.registry.whenResolvable(rawSymbol(cfg), { default: this.primaryProvider });
         this.primaryProvider = resolved.provider;
         this.prefetchSymbolInfo(resolved);
@@ -206,6 +217,7 @@ export class MultiProviderFeed implements MarketDataFeed {
 
     async loadRange(cfg: MarketConfig, range: BarRange): Promise<OHLCV[]> {
         if (cfg.data && cfg.data.length > 0) return this.cache.loadRange(cfg, range);
+        if (syntheticCross(cfg.symbol ?? '')) return this.loadSyntheticCross(cfg, range);
         // Secondary series (request.security): resolve its OWN prefix, with the chart
         // provider as the bare default. Unresolvable ⇒ empty (the engine degrades).
         const resolved = this.registry.resolve(rawSymbol(cfg), { default: this.primaryProvider });
@@ -217,10 +229,82 @@ export class MultiProviderFeed implements MarketDataFeed {
      *  and live updates need a registered provider that implements `subscribe`. */
     subscribe(cfg: MarketConfig, onBar: (bar: OHLCV) => void): Unsubscribe {
         if (cfg.data && cfg.data.length > 0) return () => {};
+        if (syntheticCross(cfg.symbol ?? '')) return this.subscribeSyntheticCross(cfg, onBar);
         const resolved = this.registry.resolve(rawSymbol(cfg), { default: this.primaryProvider });
         if (!resolved) return () => {};
         return this.cache.subscribe(canonical(cfg, resolved), onBar);
     }
+
+    /** Build BASE/QUOTE from the two matching USDT markets already served by a venue. */
+    private async loadSyntheticCross(cfg: MarketConfig, range?: BarRange): Promise<OHLCV[]> {
+        const cross = syntheticCross(cfg.symbol ?? '');
+        if (!cross) return [];
+        const requestedProvider = (parseSymbol(cfg.symbol ?? '').provider ?? '').toLowerCase();
+        const provider =
+            (requestedProvider === 'synthetic' ? '' : requestedProvider) ||
+            this.primaryProvider ||
+            this.registry.resolve(`${cross.base}USDT`)?.provider ||
+            this.registry.resolve(`${cross.quote}USDT`)?.provider;
+        if (!provider) return [];
+        const source = (asset: string): MarketConfig => ({ ...cfg, symbol: `${provider}:${asset}USDT` });
+        const read = (market: MarketConfig): Promise<OHLCV[]> => (range ? this.cache.loadRange(market, range) : this.cache.load(market));
+        const [base, quote] = await Promise.all([read(source(cross.base)), read(source(cross.quote))]);
+        return divideBars(base, quote);
+    }
+
+    /** Update a derived cross whenever either constituent market updates. */
+    private subscribeSyntheticCross(cfg: MarketConfig, onBar: (bar: OHLCV) => void): Unsubscribe {
+        let closed = false;
+        let queued = false;
+        const refresh = (): void => {
+            if (closed || queued) return;
+            queued = true;
+            void this.loadSyntheticCross({ ...cfg, bars: 2 }).then((bars) => {
+                queued = false;
+                const latest = bars[bars.length - 1];
+                if (!closed && latest) onBar(latest);
+            });
+        };
+        const cross = syntheticCross(cfg.symbol ?? '');
+        if (!cross) return () => {};
+        const requestedProvider = (parseSymbol(cfg.symbol ?? '').provider ?? '').toLowerCase();
+        const provider = (requestedProvider === 'synthetic' ? '' : requestedProvider) || this.primaryProvider;
+        if (!provider) return () => {};
+        const base = this.cache.subscribe({ ...cfg, symbol: `${provider}:${cross.base}USDT` }, refresh);
+        const quote = this.cache.subscribe({ ...cfg, symbol: `${provider}:${cross.quote}USDT` }, refresh);
+        return () => {
+            closed = true;
+            base();
+            quote();
+        };
+    }
+}
+
+type SyntheticCross = { ticker: string; base: string; quote: string };
+
+const SYNTHETIC_CROSSES: readonly SymbolDescriptor[] = [
+    { ticker: 'BTCETH', description: 'BTC / ETH', type: 'crypto', provider: 'synthetic', prefix: 'synthetic' },
+    { ticker: 'ETHBTC', description: 'ETH / BTC', type: 'crypto', provider: 'synthetic', prefix: 'synthetic' },
+    { ticker: 'SOLBTC', description: 'SOL / BTC', type: 'crypto', provider: 'synthetic', prefix: 'synthetic' },
+    { ticker: 'SOLETH', description: 'SOL / ETH', type: 'crypto', provider: 'synthetic', prefix: 'synthetic' },
+];
+
+function syntheticCross(raw: string): SyntheticCross | null {
+    const ticker = parseSymbol(raw).ticker.trim().toUpperCase();
+    const found = SYNTHETIC_CROSSES.find((cross) => cross.ticker === ticker);
+    return found ? { ticker: found.ticker, base: found.ticker.slice(0, -3), quote: found.ticker.slice(-3) } : null;
+}
+
+/** Align timestamps, then calculate a conservative OHLC ratio (high/base-low and low/base-high). */
+function divideBars(base: readonly OHLCV[], quote: readonly OHLCV[]): OHLCV[] {
+    const denominator = new Map(quote.map((bar) => [bar.time, bar]));
+    const out: OHLCV[] = [];
+    for (const a of base) {
+        const b = denominator.get(a.time);
+        if (!b || b.open <= 0 || b.high <= 0 || b.low <= 0 || b.close <= 0) continue;
+        out.push({ time: a.time, open: a.open / b.open, high: a.high / b.low, low: a.low / b.high, close: a.close / b.close, volume: a.volume });
+    }
+    return out;
 }
 
 /**

@@ -66,9 +66,10 @@ function ensureStyles(): void {
     st.id = STYLE_ID;
     st.textContent = css`@layer vela.chrome {
 
-.vela-pc-btn{display:inline-flex;align-items:center;justify-content:center;padding:0;border:none;border-radius:${t.radius.sm};background:transparent;line-height:0;font-size:${ICON_PX}px;color:${t.fg.muted};}
+.vela-pc-btn{display:inline-flex;align-items:center;justify-content:center;padding:0;border:none;border-radius:${t.radius.md};background:transparent;line-height:0;font-size:${ICON_PX}px;color:${t.fg.muted};transition:background ${t.dur.fast} ${t.ease},color ${t.dur.fast} ${t.ease},transform ${t.dur.fast} ${t.ease};}
 .vela-pc-btn svg{display:block;}
 .vela-pc-btn:not(:disabled):hover{opacity:1 !important;background:${t.active};color:${t.fg.bright};}
+.vela-pc-btn:not(:disabled):active{transform:scale(0.92);}
 .vela-pc-on,.vela-pc-on:not(:disabled):hover{background:${t.selected.bg};color:${t.selected.fg};}
 
 }`;
@@ -105,7 +106,7 @@ export class PaneControls {
 
     /** Reveal the cluster for the pane under the cursor, resolved from the pointer's y in the plot. */
     private readonly onPlotMove = (e: PointerEvent): void => {
-        if (this.suspended) return;
+        if (this.suspended || (e.buttons ?? 0) !== 0) return;
         const rect = this.plot.getBoundingClientRect();
         const y = e.clientY - rect.top;
         let hit: string | null = null;

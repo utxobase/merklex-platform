@@ -20,6 +20,12 @@ export interface InputControllerDeps {
     getCoords(): CoordinateSystem;
     /** Apply a viewport instantly (drag pan, freeze-on-touch); stops any animation. */
     apply(viewport: ViewportState): void;
+    /** Freeze any active viewport animation at the current frame without forcing an extra redraw. */
+    freeze?(): void;
+    /** Smooth or frame-coalesced viewport update while dragging / trackpad panning. */
+    dragPan?(viewport: ViewportState, smooth: boolean): void;
+    /** Pointer drag finished or cancelled — allow any active smooth pan target to settle. */
+    endDragPan?(): void;
     /** Eased cursor-anchored zoom: glide barSpacing → target, pinning `anchorLogical` at `anchorX`. */
     zoomTo(targetBarSpacing: number, anchorLogical: number, anchorX: number): void;
     /** Inertial pan: continue with this rightOffset velocity (logical units per ms) + decelerate. */
@@ -30,12 +36,12 @@ export interface InputControllerDeps {
     /** Grab the price axis at (`x`,`y`) — record the scale column there + its window (for a rescale drag). */
     beginPriceScale(x: number, y: number): void;
     /** Rescale the grabbed pane vertically by the TOTAL pixel drag (down ⇒ zoom out / compress). */
-    priceScaleBy(dyTotal: number): void;
+    priceScaleBy(dyTotal: number, smooth?: boolean): void;
     /** Grab inside the data area at pixel `y` — returns true when vertical price-panning is
      *  enabled for that pane (already manual, or `unlock` freezes its visible window first). */
     beginPricePan(y: number, unlock?: boolean): boolean;
     /** Pan the grabbed pane's price window by the TOTAL pixel drag (down ⇒ show lower prices). */
-    pricePanBy(dyTotal: number): void;
+    pricePanBy(dyTotal: number, smooth?: boolean): void;
     /** Double-click on the price axis → re-enable autoscale for the pane/column at (`x`,`y`). */
     resetPriceScale(x: number, y: number): void;
     /**
@@ -452,7 +458,8 @@ export class InputController {
         }
         // Freeze any in-flight zoom/fling at its current position before grabbing.
         const vp = this.deps.getCoords().getViewport();
-        this.deps.apply(vp);
+        if (this.deps.freeze) this.deps.freeze();
+        else this.deps.apply(vp);
         this.startRightOffset = vp.rightOffset;
         this.startBarSpacing = vp.barSpacing;
         this.region = this.regionAt(x, y);
@@ -507,7 +514,8 @@ export class InputController {
         if (this.region === 'crosshair') this.deps.onPointerMove(null, null); // inspection ends; the pinch owns the gesture
         const coords = this.deps.getCoords();
         const vp = coords.getViewport();
-        this.deps.apply(vp); // freeze any in-flight fling/zoom before grabbing
+        if (this.deps.freeze) this.deps.freeze(); // freeze any in-flight fling/zoom before grabbing
+        else this.deps.apply(vp);
         const [a, b] = [...this.touches.values()] as [{ x: number; y: number }, { x: number; y: number }];
         this.pinchStartDist = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
         this.pinchStartBarSpacing = vp.barSpacing;
@@ -572,9 +580,10 @@ export class InputController {
         // decides what the RELEASE means.)
         const slop = e.pointerType === 'touch' ? TOUCH_SLOP : DRAG_SLOP;
         if (this.dragging) {
+            const smoothDrag = e.pointerType !== 'touch';
             if (this.region === 'price') {
                 if (Math.abs(y - this.startY) > slop) this.moved = true;
-                this.deps.priceScaleBy(y - this.startY);
+                this.deps.priceScaleBy(y - this.startY, smoothDrag);
             } else if (this.region === 'separator') {
                 if (Math.abs(y - this.startY) > slop) this.moved = true;
                 this.deps.paneResizeBy(y - this.startY);
@@ -583,7 +592,9 @@ export class InputController {
                 // Pin the right edge (keep rightOffset): logicalToX(rightEdge) == width for
                 // any barSpacing, so only barSpacing changes. Drag left ⇒ zoom in.
                 const barSpacing = clampBarSpacing(this.startBarSpacing * Math.exp((this.startX - x) * TIME_SCALE_K));
-                this.deps.apply({ barSpacing, rightOffset: this.startRightOffset });
+                const nextVp = { barSpacing, rightOffset: this.startRightOffset };
+                if (this.deps.dragPan) this.deps.dragPan(nextVp, false);
+                else this.deps.apply(nextVp);
             } else if (this.region === 'drawing') {
                 if (Math.abs(x - this.startX) > slop || Math.abs(y - this.startY) > slop) this.moved = true;
                 this.deps.drawingsPointerMove?.(x, y, this.snapMode(e), e.shiftKey, e.ctrlKey || e.metaKey);
@@ -599,10 +610,12 @@ export class InputController {
                 }
                 // Drag right → reveal earlier bars → rightOffset decreases. Track by the effective
                 // pitch (zoom × spacing multiplier) so the chart follows the cursor 1:1.
-                this.deps.apply({ barSpacing: vp.barSpacing, rightOffset: this.startRightOffset - dx / coords.pxPerBar() });
+                const nextVp = { barSpacing: vp.barSpacing, rightOffset: this.startRightOffset - dx / coords.pxPerBar() };
+                if (this.deps.dragPan) this.deps.dragPan(nextVp, smoothDrag);
+                else this.deps.apply(nextVp);
                 if (this.verticalPan) {
                     if (Math.abs(y - this.startY) > slop) this.moved = true;
-                    this.deps.pricePanBy(y - this.startY);
+                    this.deps.pricePanBy(y - this.startY, smoothDrag);
                 }
                 // Track a low-passed pointer velocity for the release flick.
                 const dt = e.timeStamp - this.lastT;
@@ -674,6 +687,7 @@ export class InputController {
         } else if (this.dragging && this.region === 'separator') {
             this.deps.endPaneResize?.();
         } else if (tapRelease && this.region === 'data' && e.button === 0) {
+            this.deps.endDragPan?.();
             this.deps.onClick(x, y);
         } else if (this.dragging && this.region === 'data' && wasTouch) {
             // Only a finger flicks: a mouse release stops dead, so a scrub lands exactly
@@ -682,7 +696,11 @@ export class InputController {
             if (!stale && Math.abs(this.vx) > FLING_MIN_SPEED) {
                 const pitch = this.deps.getCoords().pxPerBar();
                 this.deps.fling(-this.vx / pitch); // rightOffset velocity (logical/ms)
+            } else {
+                this.deps.endDragPan?.();
             }
+        } else if (this.dragging && (this.region === 'data' || this.region === 'price' || this.region === 'time')) {
+            this.deps.endDragPan?.();
         }
         // A clean touch release is a tap — feed the double-tap pairing (touch has no
         // native dblclick here). Checked before endGesture clears the flags.
@@ -729,6 +747,7 @@ export class InputController {
         if (this.region === 'drawing' && !Number.isNaN(this.cursorX)) this.deps.drawingsPointerUp?.(this.cursorX, this.cursorY, this.snapMode(e));
         // A cancelled separator drag keeps the sizes it reached, so it still reports them.
         if (this.region === 'separator') this.deps.endPaneResize?.();
+        if (this.region === 'data' || this.region === 'price' || this.region === 'time') this.deps.endDragPan?.();
         if (this.region === 'crosshair' || e.pointerType === 'touch') this.deps.onPointerMove(null, null);
         this.endGesture(e);
     };
@@ -776,7 +795,13 @@ export class InputController {
         // applied viewport.
         const pan = wheelPanDelta(e.deltaX, e.deltaY, e.shiftKey);
         if (pan != null) {
-            this.deps.apply({ barSpacing: vp.barSpacing, rightOffset: wheelPanRightOffset(vp.rightOffset, pan, coords.pxPerBar()) });
+            const nextVp = { barSpacing: vp.barSpacing, rightOffset: wheelPanRightOffset(vp.rightOffset, pan, coords.pxPerBar()) };
+            if (this.deps.dragPan) {
+                this.deps.dragPan(nextVp, false);
+                this.deps.endDragPan?.();
+            } else {
+                this.deps.apply(nextVp);
+            }
             return;
         }
         // Holding Ctrl/Cmd overrides the sticky right-edge anchor → zoom toward the cursor's bar.

@@ -1,10 +1,21 @@
 import type { VelaTheme } from '../../../core/options';
+import type { LineStyle } from '../../../core/model/series';
 import type { CoordinateSystem } from '../core/CoordinateSystem';
 import type { SceneGraph } from '../core/SceneGraph';
 import { timeTicks } from '../chrome/ticks';
 import { PriceAxisTickSource } from '../chrome/priceAxisTicks';
 import { displayZone, tzOffsetMs } from '../chrome/tz';
 import { beginPlotFrame } from '../core/plotDirection';
+
+function applyGridDash(ctx: CanvasRenderingContext2D, style: LineStyle): void {
+    if (style === 'dashed') ctx.setLineDash([6, 4]);
+    else if (style === 'dotted') ctx.setLineDash([2, 3]);
+    else ctx.setLineDash([]);
+}
+
+function snapGridCoord(px: number, width: number): number {
+    return Math.round(px) + (Math.round(width) % 2 === 1 ? 0.5 : 0);
+}
 
 /** Clip one time-band rectangle to its permitted horizontal paint interval. */
 export function clipHighlightRect(x1: number, x2: number, left: number, right: number): { x: number; width: number } | null {
@@ -105,18 +116,21 @@ export class BackdropRenderer {
     // (full-width, above the data) so series never overpaint them.
     private drawGrid(ctx: CanvasRenderingContext2D, scene: SceneGraph, coords: CoordinateSystem, theme: VelaTheme, dataW: number, gridAlpha: number): void {
         const panes = scene.orderedPanes();
-        const { gridVert, gridHorz } = scene.style;
+        const { gridVert, gridHorz, canvas: canvasStyle } = scene.style;
         const vertColor = gridVert.color ?? theme.gridColor;
         const horzColor = gridHorz.color ?? theme.gridColor;
-        ctx.lineWidth = 1;
+        const lineW = canvasStyle.gridWidth;
+        const opacity = gridAlpha * canvasStyle.gridOpacity;
+        ctx.lineWidth = lineW;
         if (scene.showGrid && gridVert.visible) {
-            ctx.globalAlpha = gridAlpha; // fade the grid out as a reveal-under style opens up
+            ctx.globalAlpha = opacity; // fade the grid out as a reveal-under style opens up
             ctx.strokeStyle = vertColor;
+            applyGridDash(ctx, canvasStyle.gridVertStyle);
             const tr = coords.visibleTimeRange();
             const offset = tzOffsetMs((tr.from + tr.to) / 2, displayZone(scene.timezone, coords.barInterval));
             ctx.beginPath();
             for (const tick of timeTicks(tr.from, tr.to, 8, offset, undefined, coords.logicalToTime(0))) {
-                const x = Math.round(coords.timeToX(tick.time)) + 0.5;
+                const x = snapGridCoord(coords.timeToX(tick.time), lineW);
                 if (x < 0 || x > dataW) continue;
                 ctx.moveTo(x, 0);
                 ctx.lineTo(x, coords.height);
@@ -125,11 +139,12 @@ export class BackdropRenderer {
         }
         for (const pane of panes) {
             if (scene.showGrid && gridHorz.visible && !pane.collapsed) {
-                ctx.globalAlpha = gridAlpha; // fade horizontal gridlines so they don't show through fading candles
+                ctx.globalAlpha = opacity; // fade horizontal gridlines so they don't show through fading candles
                 ctx.strokeStyle = horzColor;
+                applyGridDash(ctx, canvasStyle.gridHorzStyle);
                 ctx.beginPath();
                 for (const t of this.axisTicks.ticksFor(scene, pane, coords)) {
-                    const y = Math.round(coords.priceToY(t.price, pane.scale, pane.bounds)) + 0.5;
+                    const y = snapGridCoord(coords.priceToY(t.price, pane.scale, pane.bounds), lineW);
                     if (y < pane.bounds.top || y > pane.bounds.top + pane.bounds.height) continue;
                     ctx.moveTo(0, y);
                     ctx.lineTo(dataW, y);
@@ -137,6 +152,8 @@ export class BackdropRenderer {
                 ctx.stroke();
             }
         }
+        ctx.setLineDash([]);
+        ctx.lineWidth = 1;
         ctx.globalAlpha = 1;
     }
 }

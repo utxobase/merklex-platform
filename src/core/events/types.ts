@@ -87,6 +87,8 @@ export interface VelaEventMap extends Record<string, unknown> {
    * leave the app theme alone.
    */
   "theme:changed": VelaTheme;
+  /** The user-adjusted theme contrast level (`0..100`, default `50`). */
+  "theme:contrast": number;
   /**
    * The chart's localization changed through `chart.setLocale(...)` — after the chart has
    * re-rendered its text and numbers. Carries the resolved locale and chrome direction so

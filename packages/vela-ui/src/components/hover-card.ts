@@ -123,11 +123,11 @@ const injectStyles = defineStyles(
             @keyframes vela-hover-card-in {
                 from {
                     opacity: 0;
-                    transform: translateX(var(--_from, 0));
+                    transform: translateX(var(--_from, 0)) scale(0.96);
                 }
                 to {
                     opacity: 1;
-                    transform: none;
+                    transform: scale(1);
                 }
             }
         }

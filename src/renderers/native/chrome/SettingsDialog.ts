@@ -23,6 +23,7 @@ import { iconAt } from '../../../core/icons';
 import { TIMEZONES, tzMenuLabel, normalizeTimezone } from '../../../core/timezones';
 import { closeOpenPopovers } from '@luxalgo/vela-ui/popover';
 import { closeWidthPopover } from '@luxalgo/vela-ui/glyph-select';
+import { createSlider } from '@luxalgo/vela-ui/slider';
 import { Dialog } from '@luxalgo/vela-ui/dialog';
 import { overlayScrollbarCss } from '@luxalgo/vela-ui/styles';
 import {
@@ -115,13 +116,27 @@ const TEXT = {
     dotted: msg('chart.settings.dotted', 'Dotted'),
     canvas: msg('chart.settings.canvas', 'Canvas'),
     backgroundAndText: msg('chart.settings.backgroundAndText', 'Background & text'),
+    backgroundMode: msg('chart.settings.backgroundMode', 'Fill mode'),
+    verticalGradient: msg('chart.settings.verticalGradient', 'Gradient'),
+    gradientBottom: msg('chart.settings.gradientBottom', 'Gradient bottom'),
     background: msg('chart.settings.background', 'Background'),
     textColor: msg('chart.settings.textColor', 'Text color'),
+    fontFamily: msg('chart.settings.fontFamily', 'Font'),
+    fontSans: msg('chart.settings.fontSans', 'Sans-serif'),
+    fontSystem: msg('chart.settings.fontSystem', 'System UI'),
+    fontMono: msg('chart.settings.fontMono', 'Monospace'),
+    fontSerif: msg('chart.settings.fontSerif', 'Serif'),
     textSize: msg('chart.settings.textSize', 'Text size'),
     paneSeparatorColor: msg('chart.settings.paneSeparatorColor', 'Panel separator color'),
     grid: msg('chart.settings.grid', 'Grid'),
     vertical: msg('chart.settings.vertical', 'Vertical'),
     horizontal: msg('chart.settings.horizontal', 'Horizontal'),
+    vertGridStyle: msg('chart.settings.vertGridStyle', 'Vertical line style'),
+    horzGridStyle: msg('chart.settings.horzGridStyle', 'Horizontal line style'),
+    gridWidth: msg('chart.settings.gridWidth', 'Line width'),
+    gridOpacity: msg('chart.settings.gridOpacity', 'Grid opacity'),
+    crosshairOpacity: msg('chart.settings.crosshairOpacity', 'Opacity'),
+    crosshairLabelBg: msg('chart.settings.crosshairLabelBg', 'Label background'),
     margins: msg('chart.settings.margins', 'Margins'),
     top: msg('chart.settings.top', 'Top'),
     bottom: msg('chart.settings.bottom', 'Bottom'),
@@ -179,7 +194,9 @@ export interface HostSettingsSection {
 
 const TEXT_THEME = {
     colorTheme: msg('chart.settings.colorTheme', 'Color theme'),
+    themeContrast: msg('chart.settings.themeContrast', 'Theme contrast'),
     dark: msg('chart.settings.themeDark', 'Dark'),
+    black: msg('chart.settings.themeBlack', 'Dark (Black)'),
     light: msg('chart.settings.themeLight', 'Light'),
 };
 
@@ -221,13 +238,16 @@ ${overlayScrollbarCss('.vela-sd-pane')}
    elements — inline declarations always beat stylesheet :hover rules, which is exactly
    what killed these hovers before. Active tab state is the .on class,
    hover fills follow the app convention (--vela-hover + --vela-fg-bright, fast transition). */
-.vela-sd-tab{text-align:start;padding:9px 12px;background:transparent;border:none;border-radius:${t.radius.md};color:${t.fg.muted};font-weight:600;font-size:13px;font-family:inherit;cursor:pointer;transition:background ${t.dur.fast} ease,color ${t.dur.fast} ease;}
+.vela-sd-tab{text-align:start;padding:9px 12px;background:transparent;border:none;border-radius:${t.radius.md};color:${t.fg.muted};font-weight:600;font-size:13px;font-family:inherit;cursor:pointer;transition:background ${t.dur.fast} ${t.ease},color ${t.dur.fast} ${t.ease},transform ${t.dur.fast} ${t.ease};}
 .vela-sd-tab:hover{background:${t.hover};color:${t.fg.bright};}
+.vela-sd-tab:active{transform:scale(0.98);}
 .vela-sd-tab.on{background:${t.active};color:${t.fg.bright};}
-.vela-sd-btn{height:30px;padding:0 14px;font-size:${t.fontSize.md};color:${t.fg};background:${t.surface.sunken};border:1px solid ${t.border};border-radius:${t.radius.md};cursor:pointer;font-family:inherit;transition:background ${t.dur.fast} ease,border-color ${t.dur.fast} ease,color ${t.dur.fast} ease;}
+.vela-sd-btn{height:30px;padding:0 14px;font-size:${t.fontSize.md};color:${t.fg};background:${t.surface.sunken};border:1px solid ${t.border};border-radius:${t.radius.md};cursor:pointer;font-family:inherit;transition:background ${t.dur.fast} ${t.ease},border-color ${t.dur.fast} ${t.ease},color ${t.dur.fast} ${t.ease},transform ${t.dur.fast} ${t.ease};}
 .vela-sd-btn:hover{background:${t.hover};border-color:${t.border.strong};color:${t.fg.bright};}
-.vela-sd-close{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:none;color:${t.fg.muted};line-height:0;width:30px;height:30px;border-radius:${t.radius.sm};transition:background ${t.dur.fast} ease,color ${t.dur.fast} ease;}
+.vela-sd-btn:active{transform:scale(0.96);}
+.vela-sd-close{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:none;color:${t.fg.muted};line-height:0;width:30px;height:30px;border-radius:${t.radius.md};transition:background ${t.dur.fast} ${t.ease},color ${t.dur.fast} ${t.ease},transform ${t.dur.fast} ${t.ease};}
 .vela-sd-close:hover{background:${t.hover};color:${t.fg.bright};}
+.vela-sd-close:active{transform:scale(0.92);}
 /* Rows/blocks gated away by chart-type conditions, TOC filters, or the instance strip.
    !important: the pane grid rewrites inline display ('contents') AFTER the initial
    visibility pass, so a class must win. */
@@ -238,8 +258,9 @@ ${overlayScrollbarCss('.vela-sd-pane')}
    and a dashed + that turns on the next absent instance. The rule under it separates
    the strip from the instance's TOC + rows area. */
 .vela-sd-itabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:14px 0 0;padding-bottom:12px;border-bottom:1px solid ${t.border};}
-.vela-sd-itab{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 11px;background:transparent;border:1px solid ${t.border};border-radius:${t.radius.md};color:${t.fg.muted};font-family:inherit;font-size:${t.fontSize.md};font-weight:600;cursor:pointer;transition:background ${t.dur.fast} ease,color ${t.dur.fast} ease,border-color ${t.dur.fast} ease;}
+.vela-sd-itab{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 11px;background:transparent;border:1px solid ${t.border};border-radius:${t.radius.md};color:${t.fg.muted};font-family:inherit;font-size:${t.fontSize.md};font-weight:600;cursor:pointer;transition:background ${t.dur.fast} ${t.ease},color ${t.dur.fast} ${t.ease},border-color ${t.dur.fast} ${t.ease},transform ${t.dur.fast} ${t.ease};}
 .vela-sd-itab:hover{background:${t.hover};color:${t.fg.bright};}
+.vela-sd-itab:active{transform:scale(0.96);}
 .vela-sd-itab.on{background:${t.active};color:${t.fg.bright};border-color:${t.border.strong};}
 .vela-sd-ix{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;margin-inline-end:-4px;border-radius:${t.radius.sm};color:${t.fg.muted};font-size:10px;line-height:1;}
 .vela-sd-ix:hover{background:${t.hover};color:${t.fg.bright};}
@@ -252,8 +273,9 @@ ${overlayScrollbarCss('.vela-sd-pane')}
 .vela-sd-toc{position:sticky;top:0;flex:0 0 auto;min-width:104px;display:flex;flex-direction:column;gap:2px;padding:2px 14px 0 0;}
 .vela-sd-struct>[data-sd-rows-host]{border-inline-start:1px solid ${t.border};padding-inline-start:18px;}
 .vela-sd-struct.no-toc>[data-sd-rows-host]{border-inline-start:none;padding-inline-start:0;}
-.vela-sd-toc-btn{text-align:start;padding:6px 10px;background:transparent;border:none;border-radius:${t.radius.sm};color:${t.fg.muted};font-family:inherit;font-size:12px;font-weight:600;cursor:pointer;transition:background ${t.dur.fast} ease,color ${t.dur.fast} ease;}
+.vela-sd-toc-btn{text-align:start;padding:6px 10px;background:transparent;border:none;border-radius:${t.radius.md};color:${t.fg.muted};font-family:inherit;font-size:12px;font-weight:600;cursor:pointer;transition:background ${t.dur.fast} ${t.ease},color ${t.dur.fast} ${t.ease},transform ${t.dur.fast} ${t.ease};}
 .vela-sd-toc-btn:hover{background:${t.hover};color:${t.fg.bright};}
+.vela-sd-toc-btn:active{transform:scale(0.97);}
 .vela-sd-toc-btn.on{background:${t.active};color:${t.fg.bright};}
 /* Soft-disable: a subsection's enableKey is off — rows stay visible (browseable) but
    muted and non-interactive. Applied to each row's children so it survives display:contents;
@@ -319,7 +341,13 @@ export class SettingsDialog {
     /** The Canvas → Theme row: current app theme + where a pick is raised. The row is a
      *  host callback, NOT a config patch — the app theme stays out of the persisted
      *  `ChartConfig`, so exported templates never carry it. */
-    private themeControl: { current: ThemeId; onSelect: (id: ThemeId) => void } | null = null;
+    private themeControl: {
+        current: ThemeId;
+        onSelect: (id: ThemeId) => void;
+        contrast?: { value: number; onChange: (value: number) => void };
+    } | null = null;
+    /** True while sliding a live control (contrast) so setTheme() doesn't rebuild the dialog DOM mid-drag. */
+    private suppressRebuild = false;
     /** The built tabs, by title — how `showSection` reaches a pane while the dialog is open. */
     private tabs: Array<{ title: string; show: () => void }> = [];
     private hintTips: Array<() => void> = []; // ⓘ tooltip disposers of the open build (see hint)
@@ -365,8 +393,12 @@ export class SettingsDialog {
     }
 
     /** Configure the Canvas → Theme row (see {@link themeControl}); null hides the row. */
-    setThemeControl(current: ThemeId, onSelect: (id: ThemeId) => void): void {
-        this.themeControl = { current, onSelect };
+    setThemeControl(
+        current: ThemeId,
+        onSelect: (id: ThemeId) => void,
+        contrast?: { value: number; onChange: (value: number) => void },
+    ): void {
+        this.themeControl = { current, onSelect, ...(contrast ? { contrast } : {}) };
     }
 
     /** Refresh the stored config snapshot — a theme swap re-bases layout values while the
@@ -397,7 +429,7 @@ export class SettingsDialog {
 
     setTheme(theme: VelaTheme): void {
         this.theme = theme;
-        this.reopenIfLive();
+        if (!this.suppressRebuild) this.reopenIfLive();
     }
 
     /** The host shell's chrome size class — mobile presents the dialog fullscreen with
@@ -777,12 +809,18 @@ export class SettingsDialog {
         body.append(sid(this.colorRow(TEXT.color, config.crosshair.color, (v) => this.emit({ crosshair: { color: v } })), 'scales.crosshair.color'));
         body.append(sid(this.numberRow(TEXT.width, config.crosshair.width, 0.5, 8, 0.5, (v) => this.emit({ crosshair: { width: v } })), 'scales.crosshair.width'));
         body.append(sid(this.selectRowLabeled(TEXT.style, config.crosshair.style, [['solid', TEXT.solid], ['dashed', TEXT.dashed], ['dotted', TEXT.dotted]] as const, (v) => this.emit({ crosshair: { style: v } })), 'scales.crosshair.style'));
+        body.append(sid(this.numberRow(TEXT.crosshairOpacity, config.crosshair.opacity, 0.05, 1, 0.05, (v) => this.emit({ crosshair: { opacity: v } })), 'scales.crosshair.opacity'));
+        body.append(sid(this.colorRow(TEXT.crosshairLabelBg, config.crosshair.labelBackground, (v) => this.emit({ crosshair: { labelBackground: v } })), 'scales.crosshair.label-background'));
 
         // ══ CANVAS — background/text + grid (the reference tab) ══
+        const lineStyleChoices = [['solid', TEXT.solid], ['dashed', TEXT.dashed], ['dotted', TEXT.dotted]] as const;
         body.append(sid(this.section(TEXT.canvas), 'canvas'));
         body.append(sid(this.sectionTitle(TEXT.backgroundAndText), 'canvas.background'));
+        body.append(sid(this.selectRowLabeled(TEXT.backgroundMode, config.canvas.backgroundType, [['solid', TEXT.solid], ['gradient', TEXT.verticalGradient]] as const, (v) => this.emit({ canvas: { backgroundType: v } })), 'canvas.background.mode'));
         body.append(sid(this.colorRow(TEXT.background, config.layout.background, (v) => this.emit({ layout: { background: v } })), 'canvas.background.color'));
+        body.append(sid(this.colorRow(TEXT.gradientBottom, config.canvas.backgroundSecondary, (v) => this.emit({ canvas: { backgroundSecondary: v } })), 'canvas.background.secondary'));
         body.append(sid(this.colorRow(TEXT.textColor, config.layout.textColor, (v) => this.emit({ layout: { textColor: v } })), 'canvas.background.text-color'));
+        body.append(sid(this.selectRowLabeled(TEXT.fontFamily, config.layout.fontFamily, this.fontOptions(config.layout.fontFamily), (v) => this.emit({ layout: { fontFamily: v } })), 'canvas.background.font-family'));
         body.append(sid(this.numberRow(TEXT.textSize, config.layout.fontSize, 6, 32, 1, (v) => this.emit({ layout: { fontSize: v } })), 'canvas.background.text-size'));
         body.append(sid(this.colorRow(TEXT.paneSeparatorColor, config.panes.separatorColor, (v) => this.emit({ panes: { separatorColor: v } })), 'canvas.background.pane-separator'));
         body.append(sid(this.sectionTitle(TEXT.grid), 'canvas.grid'));
@@ -792,6 +830,10 @@ export class SettingsDialog {
         body.append(sid(this.toggleRow(TEXT.horizontal, config.grid.horzLines.visible, (v) => this.emit({ grid: { horzLines: { visible: v } } }), [
             this.swatch(config.grid.horzLines.color, (v) => this.emit({ grid: { horzLines: { color: v } } })),
         ]), 'canvas.grid.horizontal'));
+        body.append(sid(this.selectRowLabeled(TEXT.vertGridStyle, config.canvas.gridVertStyle, lineStyleChoices, (v) => this.emit({ canvas: { gridVertStyle: v } })), 'canvas.grid.vert-style'));
+        body.append(sid(this.selectRowLabeled(TEXT.horzGridStyle, config.canvas.gridHorzStyle, lineStyleChoices, (v) => this.emit({ canvas: { gridHorzStyle: v } })), 'canvas.grid.horz-style'));
+        body.append(sid(this.numberRow(TEXT.gridWidth, config.canvas.gridWidth, 0.5, 3, 0.5, (v) => this.emit({ canvas: { gridWidth: v } })), 'canvas.grid.width'));
+        body.append(sid(this.numberRow(TEXT.gridOpacity, config.canvas.gridOpacity, 0.05, 1, 0.05, (v) => this.emit({ canvas: { gridOpacity: v } })), 'canvas.grid.opacity'));
         body.append(sid(this.sectionTitle(TEXT.margins), 'canvas.margins'));
         body.append(sid(this.numberRow(TEXT.top, config.margins.top, 0, 40, 1, (v) => this.emit({ margins: { top: v } }), '%'), 'canvas.margins.top'));
         body.append(sid(this.numberRow(TEXT.bottom, config.margins.bottom, 0, 40, 1, (v) => this.emit({ margins: { bottom: v } }), '%'), 'canvas.margins.bottom'));
@@ -799,8 +841,19 @@ export class SettingsDialog {
         if (this.themeControl) {
             const tc = this.themeControl;
             body.append(sid(this.sectionTitle(TEXT.theme), 'canvas.theme'));
-            const choices: Array<readonly [string, MessageLike]> = [['dark', TEXT_THEME.dark], ['light', TEXT_THEME.light], ...registeredThemes().map((t) => [t.id, t.label] as const)];
+            const choices: Array<readonly [string, MessageLike]> = [['light', TEXT_THEME.light], ['black', TEXT_THEME.black], ['dark', TEXT_THEME.dark], ...registeredThemes().map((t) => [t.id, t.label] as const)];
             body.append(sid(this.selectRowLabeled(TEXT_THEME.colorTheme, tc.current, choices, (v) => tc.onSelect(v)), 'canvas.theme'));
+            if (tc.contrast) {
+                const ct = tc.contrast;
+                body.append(sid(this.sliderRow(TEXT_THEME.themeContrast, ct.value, 0, 100, 1, (v) => {
+                    this.suppressRebuild = true;
+                    try {
+                        ct.onChange(v);
+                    } finally {
+                        this.suppressRebuild = false;
+                    }
+                }), 'canvas.theme.contrast'));
+            }
         }
 
         // ══ EVENTS — timeline-mark group visibility, a tab of its own (present only while marks name groups) ══
@@ -1510,6 +1563,33 @@ export class SettingsDialog {
         return this.rowWith(label, controls);
     }
 
+    /** Horizontal range slider + live percentage readout for continuous theme contrast tuning. */
+    private sliderRow(label: MessageLike, value: number, min: number, max: number, step: number, onChange: (v: number) => void): HTMLElement {
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'display:flex;align-items:center;gap:10px;width:100%;max-width:190px;';
+        const readout = document.createElement('span');
+        readout.textContent = `${value}%`;
+        readout.style.cssText = 'color:var(--vela-fg-muted);font-size:12px;font-variant-numeric:tabular-nums;min-width:34px;text-align:end;flex:none;';
+        const handle = createSlider({
+            defaultValue: value,
+            min,
+            max,
+            step,
+            label: this.t(label),
+            onValueChange: (v) => {
+                readout.textContent = `${v}%`;
+                onChange(v);
+            },
+            onValueCommit: (v) => {
+                readout.textContent = `${v}%`;
+                onChange(v);
+            },
+        });
+        handle.el.style.flex = '1 1 auto';
+        wrap.append(handle.el, readout);
+        return this.rowWith(label, [wrap]);
+    }
+
     /** A dropdown whose option values differ from their display labels. */
     private selectRowLabeled(
         label: MessageLike,
@@ -1533,6 +1613,17 @@ export class SettingsDialog {
                 onChange,
             }).el,
         });
+    }
+
+    private fontOptions(current: string): readonly (readonly [string, MessageLike])[] {
+        const presets: Array<readonly [string, MessageLike]> = [
+            ['sans-serif', TEXT.fontSans],
+            ['system-ui, -apple-system, sans-serif', TEXT.fontSystem],
+            ['ui-monospace, SFMono-Regular, Menlo, monospace', TEXT.fontMono],
+            ['Georgia, serif', TEXT.fontSerif],
+        ];
+        if (presets.some(([value]) => value === current)) return presets;
+        return [[current, current] as const, ...presets];
     }
 
     /** The shared zone catalog as labeled options, with the current value guaranteed

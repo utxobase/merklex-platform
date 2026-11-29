@@ -261,4 +261,54 @@ describe('touch crosshair', () => {
             vi.useRealTimers();
         }
     });
+
+    it('routes mouse drag via smooth dragPan and touch drag via un-smoothed dragPan when supplied', () => {
+        const cs = new CoordinateSystem();
+        cs.setSize(800, 200, 1);
+        cs.setBars([1000, 2000, 3000, 4000, 5000]);
+        cs.setViewport({ barSpacing: 50, rightOffset: 2 });
+        const dragPan = vi.fn();
+        const endDragPan = vi.fn();
+        const freeze = vi.fn();
+        const deps: InputControllerDeps = {
+            getCoords: () => cs,
+            apply: vi.fn(),
+            freeze,
+            dragPan,
+            endDragPan,
+            zoomTo: vi.fn(),
+            fling: vi.fn(),
+            onPointerMove: vi.fn(),
+            onClick: vi.fn(),
+            beginPriceScale: vi.fn(),
+            priceScaleBy: vi.fn(),
+            beginPricePan: () => false,
+            pricePanBy: vi.fn(),
+            resetPriceScale: vi.fn(),
+            dataDblClick: vi.fn(),
+            paneSeparatorAt: () => false,
+            beginPaneResize: vi.fn(),
+            paneResizeBy: vi.fn(),
+            resetPaneSize: vi.fn(),
+            resetView: vi.fn(),
+        };
+        const ctl = new InputController(deps);
+        const el = fakeElement();
+        ctl.attach(el as unknown as HTMLElement);
+
+        el.fire('pointerdown', { button: 0, pointerId: 1, pointerType: 'mouse', clientX: 400, clientY: 100, timeStamp: 0 });
+        expect(freeze).toHaveBeenCalledTimes(1);
+        expect(deps.apply).not.toHaveBeenCalled();
+
+        el.fire('pointermove', { button: 0, pointerId: 1, pointerType: 'mouse', clientX: 450, clientY: 100, timeStamp: 16 });
+        expect(dragPan).toHaveBeenLastCalledWith({ barSpacing: 50, rightOffset: 1 }, true);
+        el.fire('pointerup', { button: 0, pointerId: 1, pointerType: 'mouse', clientX: 450, clientY: 100, timeStamp: 32 });
+        expect(endDragPan).toHaveBeenCalledTimes(1);
+
+        el.fire('pointerdown', { button: 0, pointerId: 2, pointerType: 'touch', clientX: 400, clientY: 100, timeStamp: 100 });
+        el.fire('pointermove', { button: 0, pointerId: 2, pointerType: 'touch', clientX: 450, clientY: 100, timeStamp: 116 });
+        expect(dragPan).toHaveBeenLastCalledWith({ barSpacing: 50, rightOffset: 1 }, false);
+        el.fire('pointerup', { button: 0, pointerId: 2, pointerType: 'touch', clientX: 450, clientY: 100, timeStamp: 200 }); // stale -> no fling, ends drag pan
+        expect(endDragPan).toHaveBeenCalledTimes(2);
+    });
 });

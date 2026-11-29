@@ -193,6 +193,7 @@ export class UserDrawingController implements IDrawingsRendererPort {
                     this.toolbarCollapsed = collapsed;
                     this.syncToolbarGutter();
                 },
+                onReorderFavorites: (favorites) => this.emit({ kind: 'favorites', favorites }),
                 i18n: () => this.i18n(),
             },
         );

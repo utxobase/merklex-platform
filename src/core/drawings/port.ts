@@ -36,6 +36,7 @@ export type DrawingIntent =
     | { kind: 'settings'; id: string }
     | { kind: 'tool-finished'; type: DrawingTypeKey }
     | { kind: 'favorite'; type: DrawingTypeKey; on: boolean } // flyout star toggled
+    | { kind: 'favorites'; favorites: DrawingTypeKey[] } // ordered favorites list changed
     /** The settings panel saved the drawing's look as a named style for its tool. */
     | { kind: 'template-save'; type: DrawingTypeKey; name: string; settings: DrawingToolDefaults }
     /** The settings panel deleted one of a tool's saved styles. */

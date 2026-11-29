@@ -80,7 +80,11 @@ export function buildContext(host: ContextHost): WorkspaceWidgetContext {
         host: host.root,
         i18n: host.i18n,
         toast: (message, kind) => host.toast(message, kind),
-        addIndicator: (entry) => host.active()?.addExternalIndicator(entry),
+        addIndicator: (entry) => host.active()?.addExternalIndicator(entry) ?? null,
+        updateIndicator: (id, entry) =>
+            host.active()?.updateExternalIndicator(id, entry) ??
+            Promise.resolve({ ok: false, error: new Error('[vela] no active chart') }),
+        hasIndicator: (id) => host.active()?.hasExternalIndicator(id) ?? false,
         addNativeIndicator: (type) => host.active()?.addNative(type),
         stateChanged: () => host.stateDirty(),
         get cells() {

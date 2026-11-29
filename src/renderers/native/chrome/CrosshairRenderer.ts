@@ -5,6 +5,7 @@ import type { SceneGraph, PaneNode } from '../core/SceneGraph';
 import { formatAxisValue, formatTimeStamp } from './ticks';
 import { readableText } from '../backend/gl/color';
 import { percentScaleFor } from './ChromeRenderer';
+import { withAlpha } from '../core/chartConfig';
 import { beginPlotFrame } from '../core/plotDirection';
 
 /**
@@ -37,7 +38,14 @@ export class CrosshairRenderer {
     /** Clear the cursor canvas and (re)draw the crosshair lines + axis chips. The optional
      *  `separatorHoverY` highlights the draggable pane separator under the cursor;
      *  `external` is a SYNCED ghost crosshair (another chart's pointer, pixel-resolved). */
-    render(scene: SceneGraph, coords: CoordinateSystem, theme: VelaTheme, separatorHoverY: number | null = null, external: { x: number; y: number | null; time: number; price?: number | null; line?: boolean } | null = null): void {
+    render(
+        scene: SceneGraph,
+        coords: CoordinateSystem,
+        theme: VelaTheme,
+        separatorHoverY: number | null = null,
+        external: { x: number; y: number | null; time: number; price?: number | null; line?: boolean } | null = null,
+        visual?: { x?: number | null; y?: number | null; alpha?: number },
+    ): void {
         this.shade = null;
         const ctx = this.ctx;
         const canvas = this.canvas;
@@ -67,17 +75,24 @@ export class CrosshairRenderer {
         ctx.font = `${scene.style.fontSize}px ${theme.fontFamily}`;
         ctx.textBaseline = 'middle';
 
-        // snap the vertical line to the nearest bar center
+        // snap the vertical line to the nearest bar center (optionally animated toward it)
         const logical = Math.round(coords.xToLogical(ch.x));
-        const x = crisp(coords.logicalToX(logical), ov?.width ?? cs.width);
+        const rawX = visual?.x != null && Number.isFinite(visual.x) ? visual.x : coords.logicalToX(logical);
+        const rawY = visual?.y != null && Number.isFinite(visual.y) ? visual.y : ch.y;
+        const visAlpha = visual?.alpha != null && Number.isFinite(visual.alpha) ? Math.max(0, Math.min(1, visual.alpha)) : 1;
+        const lineW = ov?.width ?? cs.width;
+        const x = crisp(rawX, lineW);
+        const y = Math.max(0, Math.min(dataH, rawY));
         if (vertical && ov?.shadeRight) {
             // From the bar's right edge: the bar under the line stays in the clear.
             const from = Math.max(0, Math.round(coords.logicalToX(logical + 0.5)));
             if (from < dataW) this.paintShade(ctx, ov.shadeRight, from, dataW, dataH);
         }
-        ctx.strokeStyle = ov?.color ?? cs.color ?? theme.textColor;
-        ctx.lineWidth = ov?.width ?? cs.width;
-        ctx.globalAlpha = ov?.opacity ?? cs.opacity;
+        const strokeColor = ov?.color ?? cs.color ?? theme.textColor;
+        const strokeAlpha = (ov?.opacity ?? cs.opacity) * visAlpha;
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = lineW;
+        ctx.globalAlpha = strokeAlpha;
         setDash(ctx, ov?.style ?? cs.style);
         ctx.beginPath();
         if (vertical) {
@@ -85,13 +100,26 @@ export class CrosshairRenderer {
             ctx.lineTo(x, dataH);
         }
         if (horizontal) {
-            ctx.moveTo(0, Math.round(ch.y) + 0.5);
-            ctx.lineTo(dataW, Math.round(ch.y) + 0.5);
+            ctx.moveTo(0, Math.round(y) + 0.5);
+            ctx.lineTo(dataW, Math.round(y) + 0.5);
         }
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.lineWidth = 1;
-        ctx.globalAlpha = 1;
+        // Subtle intersection halo + crisp center pip on canvas backends supporting arc/fill
+        if (vertical && horizontal && !ov && typeof ctx.arc === 'function' && typeof ctx.fill === 'function') {
+            const cy = Math.round(y) + 0.5;
+            ctx.fillStyle = strokeColor;
+            ctx.globalAlpha = Math.min(1, visAlpha * 0.18);
+            ctx.beginPath();
+            ctx.arc(x, cy, 6, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalAlpha = Math.min(1, visAlpha * 0.9);
+            ctx.beginPath();
+            ctx.arc(x, cy, 2.25, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.globalAlpha = visAlpha;
 
         // price chip on the right axis for the pane under the cursor. Linear scan
         // over the pane map (no sort/alloc) — panes don't overlap in Y, and this
@@ -107,11 +135,12 @@ export class CrosshairRenderer {
         // An unscaled pane (axisFormat 'none') has no value axis, so no value chip either.
         if (horizontal && pane && pane.axisFormat !== 'none') {
             const price = coords.yToPrice(ch.y, pane.scale, pane.bounds);
-            this.chip(ctx, dataW + 1, ch.y, formatAxisValue(pane.scale, pane.bounds.height, price, percentScaleFor(scene, pane), scene.priceMintick, pane.axisFormat, scene.format, 'crosshair'), chipBg, 'left', false, theme.background);
+            this.chip(ctx, dataW + 1, y, formatAxisValue(pane.scale, pane.bounds.height, price, percentScaleFor(scene, pane), scene.priceMintick, pane.axisFormat, scene.format, 'crosshair'), chipBg, 'left', false, theme.background);
         }
         // time chip on the bottom axis
         const showSeconds = scene.variableDuration || (coords.barInterval > 0 && coords.barInterval < 60_000);
         if (vertical) this.chip(ctx, x, dataH + 1, formatTimeStamp(coords.logicalToTime(logical), scene.timezone, coords.barInterval, scene.format, 'crosshair', showSeconds), chipBg, 'center', true, theme.background);
+        ctx.globalAlpha = 1;
     }
 
     destroy(): void {
@@ -194,6 +223,24 @@ export class CrosshairRenderer {
      *  scale gutter) to match the separator itself. Theme-derived (textColor). */
     private drawSeparatorHover(ctx: CanvasRenderingContext2D, fullW: number, theme: VelaTheme, y: number): void {
         const yy = Math.round(y);
+        if (typeof ctx.createLinearGradient === 'function' && fullW > 0) {
+            const fade = 10;
+            const vGrad = ctx.createLinearGradient(0, yy - fade, 0, yy + fade);
+            vGrad.addColorStop(0, withAlpha(theme.textColor, 0));
+            vGrad.addColorStop(0.5, withAlpha(theme.textColor, 0.14));
+            vGrad.addColorStop(1, withAlpha(theme.textColor, 0));
+            ctx.fillStyle = vGrad;
+            ctx.fillRect(0, yy - fade, fullW, fade * 2);
+
+            const hGrad = ctx.createLinearGradient(0, yy, fullW, yy);
+            hGrad.addColorStop(0, withAlpha(theme.textColor, 0.12));
+            hGrad.addColorStop(0.1, withAlpha(theme.textColor, 0.65));
+            hGrad.addColorStop(0.9, withAlpha(theme.textColor, 0.65));
+            hGrad.addColorStop(1, withAlpha(theme.textColor, 0.12));
+            ctx.fillStyle = hGrad;
+            ctx.fillRect(0, yy - 1, fullW, 2);
+            return;
+        }
         ctx.fillStyle = theme.textColor;
         ctx.globalAlpha = 0.1;
         ctx.fillRect(0, yy - 4, fullW, 8);
@@ -208,7 +255,13 @@ export class CrosshairRenderer {
         const rx = align === 'left' ? x : x - w / 2;
         const ry = below ? y : y - h / 2;
         ctx.fillStyle = bg;
-        ctx.fillRect(rx, ry, w, h);
+        if (typeof ctx.roundRect === 'function' && typeof ctx.fill === 'function') {
+            ctx.beginPath();
+            ctx.roundRect(rx, ry, w, h, 3);
+            ctx.fill();
+        } else {
+            ctx.fillRect(rx, ry, w, h);
+        }
         ctx.fillStyle = readableText(bg, over); // legible whatever the chip color is (light or dark)
         ctx.textAlign = 'center';
         ctx.fillText(text, rx + w / 2, ry + h / 2 + (below ? 2 : 0));

@@ -96,10 +96,17 @@
   "sideEffects": false,
   "scripts": {
     "build": "npm run build -w @luxalgo/vela-ui && tsup",
+    "build:backend": "npm run build -w @merklex/backend",
+    "build:frontend": "npm run build -w @merklex/frontend",
+    "vercel-build": "npm run build && npm run build:backend && npm run build:frontend",
     "prepare": "npm run build",
     "dev": "tsup --watch",
+    "dev:backend": "npm run dev -w @merklex/backend",
+    "dev:frontend": "npm run dev -w @merklex/frontend",
     "typecheck": "tsc --noEmit",
+    "typecheck:all": "npm run typecheck && npm run typecheck -w @merklex/backend && npm run typecheck -w @merklex/frontend",
     "test": "vitest run",
+    "test:backend": "npm run test -w @merklex/backend",
     "test:watch": "vitest",
     "lint": "eslint . && node scripts/lint-css.mjs",
     "playground": "vite",
@@ -122,12 +129,16 @@
     "vitest": "^4.1.0"
   },
   "dependencies": {
-    "@luxalgo/vela-ui": "^0.4.4"
+    "@luxalgo/vela-pinets": "^0.3.4",
+    "@luxalgo/vela-ui": "^0.4.4",
+    "pinets": "^0.13.1"
   },
   "skills": [
     "npm:@luxalgo/vela-ui"
   ],
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "backend",
+    "frontend"
   ]
 }

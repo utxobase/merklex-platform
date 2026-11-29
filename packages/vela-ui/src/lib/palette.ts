@@ -6,12 +6,12 @@
 // Theme-dependent colors (surfaces, text, borders, candles) belong to `ChartTheme` in
 // `theme.ts` and must NOT be duplicated here.
 
-/** Selection/menu accent — active entries, "native" badges, selected controls. */
-export const ACCENT = '#2962ff';
+/** Selection/menu accent — active entries, "native" badges, selected controls, orange buttons/symbols. */
+export const ACCENT = '#ea580c';
 
-/** The lighter brand blue: "on" affordances and the default drawing color, brighter than
+/** The brighter brand orange: "on" affordances and the default drawing color, brighter than
  *  {@link ACCENT} so a switch reads clearly enabled. */
-export const ACCENT_BRIGHT = '#38c0fd';
+export const ACCENT_BRIGHT = '#fb923c';
 
 /** Bullish/bearish reference pair — the dark theme's candle colors, reused wherever a
  *  fixed directional color is needed outside a theme (volume profiles, baseline defaults). */

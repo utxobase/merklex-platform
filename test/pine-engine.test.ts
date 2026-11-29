@@ -4,6 +4,19 @@ import { COMMUNITY_SCRIPTS } from '../src/core/engine/community-scripts';
 import type { ExecutionHandlers, ExecutionRequest } from '../src/core/ports/ScriptingEngine';
 
 describe('Pine Script Engine', () => {
+    it('keeps supported plots when UI-only Pine arguments use arrays and color constructors', () => {
+        const prog = parsePineScript(`//@version=6
+indicator('Mixed support', overlay=true)
+style = input.string('Solid', 'Line Style', options=['Solid', 'Dashed', 'Dotted'])
+length = input.int(20, 'Length', group='Settings')
+ema = ta.ema(close, length)
+plot(ema, title='EMA', color=color.new(#009f8c, 0), linewidth=2)
+`);
+
+        expect(prog.inputs).toEqual(expect.arrayContaining([expect.objectContaining({ key: 'style' }), expect.objectContaining({ key: 'length', defval: 20 })]));
+        expect(prog.plots).toEqual([expect.objectContaining({ title: 'EMA', color: '#009f8c', width: 2 })]);
+    });
+
     it('parses //@version=5 and indicator declarations', () => {
         const source = `//@version=5
 indicator("My Script", overlay=true)

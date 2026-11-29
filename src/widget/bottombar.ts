@@ -16,7 +16,7 @@ import { timezoneMenuRows, tzButtonLabel, resolveTimezone } from './timezones';
 import { css } from '@luxalgo/vela-ui/css';
 import { t } from '@luxalgo/vela-ui/t';
 
-registerIcon('code', '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m5 4.5-3.5 3.5L5 11.5m6-7 3.5 3.5L11 11.5"/></svg>');
+registerIcon('code', '<svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m5 4.5-3.5 3.5L5 11.5m6-7 3.5 3.5L11 11.5"/></svg>');
 
 export interface RangePreset {
     /** Button label. */
@@ -72,11 +72,16 @@ const CSS = css`@layer vela.chrome {
     display: inline-flex;
     align-items: center;
     padding: 0 9px;
-    border-radius: ${t.radius.sm};
+    border-radius: ${t.radius.md};
     font-weight: 600;
     cursor: pointer;
+    transition:
+        background ${t.dur.fast} ${t.ease},
+        color ${t.dur.fast} ${t.ease},
+        transform ${t.dur.fast} ${t.ease};
 }
 .vela-bb-range:hover { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-bb-range:active { transform: scale(0.94); }
 .vela-bb-range[data-active='1'] { color: ${t.fg.bright}; background: ${t.hover}; }
 .vela-bb-spacer { flex: 1 1 auto; }
 .vela-bb-clock { font-variant-numeric: tabular-nums; color: ${t.fg.bright}; font-weight: 600; }
@@ -87,14 +92,18 @@ const CSS = css`@layer vela.chrome {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    padding: 0 8px;
-    border-radius: ${t.radius.sm};
+    padding: 0 9px;
+    border-radius: ${t.radius.md};
     font-weight: 600;
     color: ${t.fg.bright};
     cursor: pointer;
+    transition:
+        background ${t.dur.fast} ${t.ease},
+        transform ${t.dur.fast} ${t.ease};
 }
 .vela-bb-tz:hover { background: ${t.hover}; }
-.vela-bb-session { display: inline-flex; border: 1px solid ${t.border.strong}; border-radius: ${t.radius.sm}; overflow: hidden; margin-inline-start: 6px; }
+.vela-bb-tz:active { transform: scale(0.95); }
+.vela-bb-session { display: inline-flex; border: 1px solid ${t.border.strong}; border-radius: ${t.radius.md}; overflow: hidden; margin-inline-start: 6px; }
 .vela-bb-session-btn {
     all: unset;
     box-sizing: border-box;
@@ -106,9 +115,14 @@ const CSS = css`@layer vela.chrome {
     font-size: 11px;
     font-weight: 600;
     cursor: pointer;
+    transition:
+        background ${t.dur.fast} ${t.ease},
+        color ${t.dur.fast} ${t.ease},
+        transform ${t.dur.fast} ${t.ease};
 }
 .vela-bb-session-btn:disabled { cursor: not-allowed; opacity: 0.55; }
 .vela-bb-session-btn:not(:disabled):hover { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-bb-session-btn:not(:disabled):active { transform: scale(0.94); }
 .vela-bb-session-btn.is-active { color: ${t.fg}; background: ${t.surface.elev}; }
 .vela-bb-session-btn.is-active:disabled { opacity: 0.8; }
 .vela-bb-settings {
@@ -120,12 +134,17 @@ const CSS = css`@layer vela.chrome {
     width: 28px;
     height: 26px;
     margin-inline-start: 6px;
-    border-radius: ${t.radius.sm};
+    border-radius: ${t.radius.md};
     cursor: pointer;
     color: ${t.fg.muted};
     font-size: 14px;
+    transition:
+        background ${t.dur.fast} ${t.ease},
+        color ${t.dur.fast} ${t.ease},
+        transform ${t.dur.fast} ${t.ease};
 }
 .vela-bb-settings:hover { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-bb-settings:active { transform: scale(0.93); }
 .vela-bb-pine-btn {
     all: unset;
     box-sizing: border-box;
@@ -133,17 +152,23 @@ const CSS = css`@layer vela.chrome {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 0 9px;
+    padding: 0 10px;
     margin-inline-start: 8px;
-    border-radius: ${t.radius.sm};
+    border-radius: ${t.radius.md};
     font-weight: 600;
     font-size: 11px;
     color: ${t.fg.muted};
     background: ${t.surface.elev};
     border: 1px solid ${t.border};
     cursor: pointer;
+    transition:
+        background ${t.dur.fast} ${t.ease},
+        color ${t.dur.fast} ${t.ease},
+        border-color ${t.dur.fast} ${t.ease},
+        transform ${t.dur.fast} ${t.ease};
 }
 .vela-bb-pine-btn:hover { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-bb-pine-btn:active { transform: scale(0.95); }
 .vela-bb-pine-btn[data-active='1'] { color: ${t.fg.bright}; background: ${t.accent}; border-color: ${t.accent}; }
 
 }`;

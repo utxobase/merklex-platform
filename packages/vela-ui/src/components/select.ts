@@ -148,7 +148,8 @@ export const SELECT_CSS = css`
             outline: 2px solid transparent;
             transition:
                 border-color ${t.dur.fast} ease,
-                box-shadow ${t.dur.fast} ease;
+                box-shadow ${t.dur.fast} ease,
+                transform ${t.dur.fast} ${t.ease};
 
             &:hover {
                 border-color: ${t.fg.muted};
@@ -156,6 +157,9 @@ export const SELECT_CSS = css`
             &:focus {
                 border-color: ${t.focus};
                 box-shadow: ${selectDef.vars['focus-ring']};
+            }
+            &:not(:disabled):active {
+                transform: scale(0.98);
             }
         }
         [data-slot='select-value'] {
@@ -231,10 +235,19 @@ export const SELECT_CSS = css`
             cursor: pointer;
             font: inherit;
             font-weight: 400;
+            transition:
+                background ${t.dur.fast} ease,
+                color ${t.dur.fast} ease,
+                transform ${t.dur.fast} ${t.ease};
+            animation: vela-select-item-in ${t.dur.med} ${t.ease} both;
+            animation-delay: calc(min(var(--_i, 0), 10) * ${t.dur.fast} * 0.14);
 
             &:hover,
             &[data-highlighted] {
                 background: ${t.hover};
+            }
+            &:not([data-disabled]):active {
+                transform: scale(0.98);
             }
             &[data-checked] {
                 background: ${t.hover.strong};
@@ -338,6 +351,16 @@ export const SELECT_CSS = css`
                 height: 0;
             }
         }
+        @keyframes vela-select-item-in {
+            from {
+                opacity: 0;
+                transform: translateY(-4px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
     }
 `;
 
@@ -370,8 +393,8 @@ export function fillSelectList(menu: HTMLElement, options: readonly SelectOption
         picked = true;
         onPick(option.value, option.label);
     };
-    const items = options.map((p) =>
-        h('button', {
+    const items = options.map((p, i) => {
+        const btn = h('button', {
             className: 'vela-select-item',
             slot: selectDef.slot('item'),
             attrs: { type: 'button', tabindex: -1, title: p.title },
@@ -383,8 +406,10 @@ export function fillSelectList(menu: HTMLElement, options: readonly SelectOption
                     choose(p.value);
                 },
             },
-        }),
-    );
+        });
+        btn.style.setProperty('--_i', String(i));
+        return btn;
+    });
     const viewport = h('div', { className: 'vela-select-items', slot: selectDef.slot('viewport') }, items);
     menu.replaceChildren(viewport);
     const mid = nextUid('vela-select-list');

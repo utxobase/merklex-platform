@@ -1,6 +1,6 @@
 import type { VelaTheme } from '../../../core/options';
 import type { DrawingTypeKey, SnapMode } from '../../../core/drawings';
-import type { ToolbarDefinition, ToolGroup, ToolSection } from '../../../core/drawings';
+import type { ToolbarDefinition, ToolDefinition, ToolGroup, ToolSection } from '../../../core/drawings';
 import { icon } from '../../../core/icons';
 import { applyChromeTokens } from '../../shared/theme-tokens';
 import { attachChromeTooltip } from '../../shared/chrome-tooltip';
@@ -19,6 +19,10 @@ const TEXT = {
     eraser: msg('drawing.toolbar.eraser', 'Eraser (click/drag to delete)'),
     stay: msg('drawing.toolbar.stay', 'Stay in drawing mode'),
     sync: msg('drawing.toolbar.sync', 'Sync drawings on all charts'),
+    favoritesBar: msg('drawing.toolbar.favoritesBar', 'Favorite drawing tools'),
+    favoritesEmpty: msg('drawing.toolbar.favoritesEmpty', 'Star tools in the menu to pin them here'),
+    closeFavoritesBar: msg('drawing.toolbar.closeFavoritesBar', 'Hide favorites bar'),
+    dragFavoritesBar: msg('drawing.toolbar.dragFavoritesBar', 'Drag to move'),
     collapse: msg('drawing.toolbar.collapse', 'Collapse toolbar'),
     expand: msg('drawing.toolbar.expand', 'Expand toolbar'),
     removeFavorite: msg('drawing.toolbar.removeFavorite', 'Remove from favorites'),
@@ -34,20 +38,22 @@ const TEXT = {
     strong: msg('drawing.toolbar.magnet.strong', 'Strong'),
 };
 
-/** Expanded bar width in px — a docked host's left-gutter reservation must match it. */
-export const TOOLBAR_WIDTH = 44;
+/** Expanded bar width in px — matches the right sidebar width for symmetric chrome gutters. */
+export const TOOLBAR_WIDTH = 52;
 /** Collapsed-strip width in px — just the expand chevron. */
 export const TOOLBAR_COLLAPSED_WIDTH = 16;
 /** Space between the bar's edge and an open flyout: the clearance the topbar dropdowns
  *  keep below the topbar. */
 const FLYOUT_GAP = 3;
+/** Default icon size (px) matching the right sidebar's 26px icons. */
+const TOOLBAR_ICON_SIZE = 26;
 
 /** Cosmetic/placement options — defaults reproduce the in-renderer docked bar exactly. */
 export interface DrawingToolbarOptions {
     /** Border/divider color. Default: the theme's border color (follows theme swaps). */
     borderColor?: string;
     /** Bar width in px. In docked (`'absolute'`) use it MUST match the host renderer's
-     *  left-gutter reservation ({@link TOOLBAR_WIDTH}, 44). Default 44. */
+     *  left-gutter reservation ({@link TOOLBAR_WIDTH}, 52). Default 52. */
     width?: number;
     /** `'absolute'` (default): pinned over the renderer's left gutter. `'static'`: a
      *  normal column child — a workspace docks ONE shared bar in its own layout. */
@@ -63,6 +69,10 @@ export interface DrawingToolbarOptions {
     /** The chart's (or the workspace's) translator, read each time the bar renders text.
      *  Absent: English. */
     i18n?: () => Translator;
+    /** Host container where the movable floating favorites bar mounts (defaults to `host`). */
+    floatingHost?: HTMLElement;
+    /** Called when the user drags a tool inside the floating favorites bar to reorder it. */
+    onReorderFavorites?: (types: DrawingTypeKey[]) => void;
 }
 
 /**
@@ -109,6 +119,13 @@ export class DrawingToolbar {
     private stayActive = false;
     private syncBtn: HTMLButtonElement | null = null;
     private syncActive = false;
+    private favBarBtn: HTMLButtonElement | null = null;
+    private favBarOpen = false;
+    private favBar: HTMLDivElement | null = null;
+    private favBarExit: SurfaceExit | null = null;
+    private favBarPos: { x: number; y: number } | null = null;
+    private readonly favBarBtns = new Map<DrawingTypeKey, HTMLButtonElement>();
+    private favBarTipDisposers: Array<() => void> = [];
     private collapseBtn: HTMLButtonElement | null = null;
     private collapsed = false;
     private visible = false;
@@ -123,6 +140,8 @@ export class DrawingToolbar {
     private readonly onCollapse: (collapsed: boolean) => void;
     private readonly onDrawingsSync: ((on: boolean) => void) | null;
     private readonly i18n: (() => Translator) | null;
+    private readonly floatingHost: HTMLElement;
+    private readonly onReorderFavorites: (types: DrawingTypeKey[]) => void;
 
     constructor(
         private readonly host: HTMLElement,
@@ -141,6 +160,8 @@ export class DrawingToolbar {
         this.onCollapse = options.onCollapse ?? (() => {});
         this.onDrawingsSync = options.onDrawingsSync ?? null;
         this.i18n = options.i18n ?? null;
+        this.floatingHost = options.floatingHost ?? host;
+        this.onReorderFavorites = options.onReorderFavorites ?? (() => {});
         ensureStyles();
         this.root = document.createElement('div');
         this.root.className = 'vela-dtb';
@@ -156,6 +177,7 @@ export class DrawingToolbar {
     relabel(): void {
         this.closeFlyout();
         this.rebuild();
+        if (this.favBarOpen) this.renderFavBar();
     }
 
     /** Live divider/border ink — the option override, else the current theme's border
@@ -194,6 +216,7 @@ export class DrawingToolbar {
             if (first && !this.lastUsed.has(g.id)) this.lastUsed.set(g.id, first.type);
         }
         this.rebuild();
+        if (this.favBarOpen) this.renderFavBar();
     }
 
     /** Reflect the core's favorite set. An OPEN flyout updates its stars IN PLACE — starring
@@ -201,12 +224,14 @@ export class DrawingToolbar {
     setFavorites(types: readonly DrawingTypeKey[]): void {
         this.favorites = new Set(types);
         for (const [type, el] of this.starEls) this.paintStar(el, type);
+        if (this.favBarOpen) this.renderFavBar();
     }
 
     /** Per-tool shortcut hints (pre-formatted display strings, e.g. `'Alt+T'`) shown at the
      *  right edge of the flyout rows, beside the favorite star. */
     setShortcuts(map: Readonly<Partial<Record<DrawingTypeKey, string>>>): void {
         this.shortcuts = new Map(Object.entries(map) as [DrawingTypeKey, string][]);
+        if (this.favBarOpen) this.renderFavBar();
     }
 
     /** Paint one star for the current favorite state (filled + gold, or outline). */
@@ -221,6 +246,7 @@ export class DrawingToolbar {
     setVisible(visible: boolean): void {
         this.visible = visible;
         this.root.style.display = visible ? 'flex' : 'none';
+        if (this.favBar) this.favBar.style.display = visible && this.favBarOpen ? 'inline-flex' : 'none';
     }
 
     setActiveTool(type: DrawingTypeKey | null): void {
@@ -240,11 +266,16 @@ export class DrawingToolbar {
         this.theme = theme;
         this.styleRoot();
         this.rebuild();
+        if (this.favBar) {
+            applyChromeTokens(this.favBar, theme);
+            if (this.favBarOpen) this.renderFavBar();
+        }
     }
 
     destroy(): void {
         this.closeFlyout();
         for (const { exit } of [...this.exitingFlyouts.values()]) exit.finish();
+        this.closeFavBar(true);
         for (const dispose of this.tipDisposers.splice(0)) dispose();
         this.root.remove();
     }
@@ -277,6 +308,10 @@ export class DrawingToolbar {
             this.syncBtn = this.makeButton(SYNC_ICON, this.t(TEXT.sync), () => this.toggleDrawingsSync());
             this.root.appendChild(this.syncBtn);
         }
+        // Star button — toggles the movable floating bar of favorited drawing tools.
+        this.favBarBtn = this.makeButton(STAR_ICON, this.t(TEXT.favoritesBar), () => this.toggleFavBar());
+        this.favBarBtn.classList.add('vela-dtb-fav-toggle');
+        this.root.appendChild(this.favBarBtn);
         // Collapse/expand toggle — pinned to the bottom; the only child a collapsed strip shows.
         this.collapseBtn = this.makeButton(COLLAPSE_ICON, this.t(TEXT.collapse), () => this.toggleCollapsed());
         this.collapseBtn.classList.add('vela-dtb-collapse');
@@ -286,6 +321,7 @@ export class DrawingToolbar {
         this.paintMagnet();
         this.paintStay();
         this.paintDrawingsSync();
+        this.paintFavBarBtn();
         this.paintCollapse();
         this.highlight();
     }
@@ -635,7 +671,7 @@ export class DrawingToolbar {
         const badged = opts.badge === true || !!opts.icon;
         // A badged row grows to the 24px badge, so it trims its own vertical padding.
         const box = badged ? 'gap:10px;padding:4px 10px 4px 6px;' : 'gap:8px;padding:5px 10px 5px 8px;';
-        item.style.cssText = `display:flex;align-items:center;${box}cursor:pointer;color:${t.textColor};border-radius:var(--vela-radius-sm);font:13px ${t.fontFamily};white-space:nowrap;min-width:148px;`;
+        item.style.cssText = `display:flex;align-items:center;${box}cursor:pointer;color:${t.textColor};border-radius:var(--vela-radius-md);font:13px ${t.fontFamily};white-space:nowrap;min-width:148px;`;
         if (opts.selected) item.dataset.selected = '1';
         if (badged) {
             const badge = document.createElement('span');
@@ -736,6 +772,328 @@ export class DrawingToolbar {
         this.paintEraser();
         this.paintMagnet();
         this.paintStay();
+        this.highlightFavBar();
+    }
+
+    // ── movable floating favorites bar ──
+    private toggleFavBar(): void {
+        this.setFavBarOpen(!this.favBarOpen);
+    }
+
+    /** Show or hide the movable floating bar of favorited drawing tools. */
+    setFavBarOpen(open: boolean): void {
+        if (open === this.favBarOpen) return;
+        this.favBarOpen = open;
+        this.paintFavBarBtn();
+        if (open) this.openFavBar();
+        else this.closeFavBar();
+    }
+
+    private paintFavBarBtn(): void {
+        const b = this.favBarBtn;
+        if (!b) return;
+        b.dataset.active = this.favBarOpen ? '1' : '';
+        b.setAttribute('aria-pressed', this.favBarOpen ? 'true' : 'false');
+        b.innerHTML = hitHtml(this.favBarOpen ? STAR_FILLED_ICON : STAR_ICON);
+    }
+
+    private resolveFavoriteTools(): ToolDefinition[] {
+        const byType = new Map<DrawingTypeKey, ToolDefinition>();
+        for (const g of this.def.groups) {
+            const list = g.sections ? g.sections.flatMap((s) => s.tools) : g.tools;
+            for (const tool of list) if (!byType.has(tool.type)) byType.set(tool.type, tool);
+        }
+        const out: ToolDefinition[] = [];
+        for (const type of this.favorites) {
+            const tool = byType.get(type);
+            if (tool) out.push(tool);
+        }
+        return out;
+    }
+
+    private favBarHost(): HTMLElement {
+        return this.host.ownerDocument.body ?? this.floatingHost;
+    }
+
+    private openFavBar(): void {
+        this.favBarExit?.finish();
+        this.favBarExit = null;
+        if (!this.favBar) {
+            const bar = this.host.ownerDocument.createElement('div');
+            bar.className = 'vela-dtb-favbar';
+            bar.setAttribute('role', 'toolbar');
+            bar.style.zIndex = '45';
+            applyChromeTokens(bar, this.theme);
+            const portal = this.favBarHost();
+            portal.appendChild(bar);
+            this.favBar = bar;
+            this.setupFavBarDrag(bar);
+            const hostRect = this.floatingHost.getBoundingClientRect();
+            const doc = bar.ownerDocument;
+            const vw = doc.defaultView?.innerWidth || doc.documentElement?.clientWidth || 1280;
+            const vh = doc.defaultView?.innerHeight || doc.documentElement?.clientHeight || 800;
+            const leftOffset = this.floatingHost === this.host ? (this.collapsed ? TOOLBAR_COLLAPSED_WIDTH : this.width) + 12 : 12;
+            const rawX = hostRect.width > 0 ? Math.round(hostRect.left + leftOffset) : Math.round(leftOffset);
+            const rawY = hostRect.height > 0 ? Math.round(hostRect.top + 12) : 12;
+            const pos = this.favBarPos ?? {
+                x: Math.max(4, Math.min(vw - 120, rawX)),
+                y: Math.max(4, Math.min(vh - 48, rawY)),
+            };
+            bar.style.left = `${pos.x}px`;
+            bar.style.top = `${pos.y}px`;
+        }
+        this.favBar.style.display = this.visible ? 'inline-flex' : 'none';
+        this.renderFavBar();
+    }
+
+    private closeFavBar(instant = false): void {
+        this.disposeFavBarTips();
+        this.favBarBtns.clear();
+        const bar = this.favBar;
+        this.favBar = null;
+        if (!bar) return;
+        if (instant) {
+            this.favBarExit?.finish();
+            this.favBarExit = null;
+            bar.remove();
+            return;
+        }
+        this.favBarExit = holdForExit(bar, () => {
+            this.favBarExit = null;
+            bar.remove();
+        });
+    }
+
+    private disposeFavBarTips(): void {
+        for (const dispose of this.favBarTipDisposers.splice(0)) dispose();
+    }
+
+    private renderFavBar(): void {
+        const bar = this.favBar;
+        if (!bar) return;
+        this.disposeFavBarTips();
+        this.favBarBtns.clear();
+        bar.replaceChildren();
+        bar.setAttribute('aria-label', this.t(TEXT.favoritesBar));
+        applyChromeTokens(bar, this.theme);
+
+        const tipHost = this.favBarHost();
+        const handle = document.createElement('span');
+        handle.className = 'vela-dtb-favbar-handle';
+        handle.setAttribute('aria-label', this.t(TEXT.dragFavoritesBar));
+        handle.innerHTML = iconSpan(GRIP_ICON, 14);
+        bar.appendChild(handle);
+
+        const tools = this.resolveFavoriteTools();
+        if (tools.length === 0) {
+            const empty = document.createElement('span');
+            empty.className = 'vela-dtb-favbar-empty';
+            empty.textContent = this.t(TEXT.favoritesEmpty);
+            bar.appendChild(empty);
+        } else {
+            const order = tools.map((t) => t.type);
+            for (const tool of tools) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'vela-dtb-favbar-btn';
+                btn.dataset.toolType = tool.type;
+                const label = this.t(tool.label);
+                const shortcut = this.shortcuts.get(tool.type);
+                const tip = shortcut ? `${label} (${shortcut})` : label;
+                btn.setAttribute('aria-label', label);
+                btn.innerHTML = iconSpan(tool.icon, TOOLBAR_ICON_SIZE);
+                this.setupFavToolDrag(btn, tool.type, order, bar);
+                this.favBarTipDisposers.push(
+                    attachChromeTooltip(btn, { host: tipHost, theme: () => this.theme, text: () => tip, placement: 'below' }),
+                );
+                this.favBarBtns.set(tool.type, btn);
+                bar.appendChild(btn);
+            }
+        }
+
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'vela-dtb-favbar-close';
+        close.setAttribute('aria-label', this.t(TEXT.closeFavoritesBar));
+        close.innerHTML = iconSpan(CLOSE_ICON, 12);
+        close.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this.setFavBarOpen(false);
+        });
+        this.favBarTipDisposers.push(
+            attachChromeTooltip(close, { host: tipHost, theme: () => this.theme, text: () => this.t(TEXT.closeFavoritesBar), placement: 'below' }),
+        );
+        bar.appendChild(close);
+        this.highlightFavBar();
+    }
+
+    private highlightFavBar(): void {
+        for (const [type, btn] of this.favBarBtns) {
+            btn.dataset.active = type === this.active ? '1' : '';
+        }
+    }
+
+    private setupFavBarDrag(bar: HTMLDivElement): void {
+        let dragging = false;
+        let startX = 0;
+        let startY = 0;
+        let initialX = 0;
+        let initialY = 0;
+
+        bar.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0) return;
+            if ((e.target as Element | null)?.closest('button')) return;
+            dragging = true;
+            startX = e.clientX;
+            startY = e.clientY;
+            const rect = bar.getBoundingClientRect();
+            initialX = rect.left;
+            initialY = rect.top;
+            bar.style.cursor = 'grabbing';
+            try {
+                bar.setPointerCapture(e.pointerId);
+            } catch {
+                /* ignore if pointer capture is unavailable */
+            }
+            e.preventDefault();
+        });
+        bar.addEventListener('pointermove', (e) => {
+            if (!dragging) return;
+            const doc = bar.ownerDocument;
+            const vw = doc.defaultView?.innerWidth || doc.documentElement?.clientWidth || 1280;
+            const vh = doc.defaultView?.innerHeight || doc.documentElement?.clientHeight || 800;
+            const barRect = bar.getBoundingClientRect();
+            const w = barRect.width || bar.offsetWidth || 120;
+            const h = barRect.height || bar.offsetHeight || 36;
+            const maxX = Math.max(4, vw - w - 4);
+            const maxY = Math.max(4, vh - h - 4);
+            const x = Math.round(Math.max(4, Math.min(maxX, initialX + (e.clientX - startX))));
+            const y = Math.round(Math.max(4, Math.min(maxY, initialY + (e.clientY - startY))));
+            this.favBarPos = { x, y };
+            bar.style.left = `${x}px`;
+            bar.style.top = `${y}px`;
+        });
+        const stop = (e: PointerEvent): void => {
+            if (!dragging) return;
+            dragging = false;
+            bar.style.cursor = '';
+            try {
+                bar.releasePointerCapture(e.pointerId);
+            } catch {
+                /* ignore if pointer capture was already released */
+            }
+        };
+        bar.addEventListener('pointerup', stop);
+        bar.addEventListener('pointercancel', stop);
+    }
+
+    private setupFavToolDrag(
+        btn: HTMLButtonElement,
+        type: DrawingTypeKey,
+        order: readonly DrawingTypeKey[],
+        bar: HTMLDivElement,
+    ): void {
+        let active = false;
+        let moved = false;
+        let suppressClick = false;
+        let startX = 0;
+        let startY = 0;
+        let srcIdx = -1;
+        let targetIdx = -1;
+        let slotStep = 32;
+        let btns: HTMLButtonElement[] = [];
+        let rects: DOMRect[] = [];
+
+        btn.addEventListener('click', (e) => {
+            if (suppressClick) {
+                suppressClick = false;
+                e.preventDefault();
+                e.stopPropagation();
+                return;
+            }
+            e.stopPropagation();
+            this.onArm(type);
+        });
+
+        btn.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0 || order.length < 2) return;
+            e.stopPropagation();
+            btns = [...bar.querySelectorAll<HTMLButtonElement>('.vela-dtb-favbar-btn')];
+            srcIdx = btns.indexOf(btn);
+            if (srcIdx < 0) return;
+            targetIdx = srcIdx;
+            rects = btns.map((b) => b.getBoundingClientRect());
+            slotStep =
+                btns.length > 1 && rects[1]!.left > rects[0]!.left
+                    ? rects[1]!.left - rects[0]!.left
+                    : (rects[srcIdx]!.width || 28) + 4;
+            startX = e.clientX;
+            startY = e.clientY;
+            moved = false;
+            active = true;
+            try {
+                btn.setPointerCapture(e.pointerId);
+            } catch {
+                /* ignore if pointer capture is unavailable */
+            }
+        });
+
+        btn.addEventListener('pointermove', (e) => {
+            if (!active) return;
+            const dx = e.clientX - startX;
+            const dy = e.clientY - startY;
+            if (!moved) {
+                if (Math.hypot(dx, dy) < 5) return;
+                moved = true;
+                suppressClick = true;
+                btn.dataset.dragging = '1';
+                btn.style.zIndex = '2';
+            }
+            btn.style.transform = `translateX(${dx}px)`;
+            const centerOf = (i: number): number =>
+                rects[i]!.width > 0 ? rects[i]!.left + rects[i]!.width / 2 : startX + (i - srcIdx) * slotStep;
+            const dragCenter = centerOf(srcIdx) + dx;
+            let nextIdx = 0;
+            for (let i = 0; i < btns.length; i += 1) {
+                if (i !== srcIdx && centerOf(i) < dragCenter) nextIdx += 1;
+            }
+            targetIdx = nextIdx;
+            for (let i = 0; i < btns.length; i += 1) {
+                if (i === srcIdx) continue;
+                const shift =
+                    i > srcIdx && i <= targetIdx ? -slotStep : i < srcIdx && i >= targetIdx ? slotStep : 0;
+                btns[i]!.style.transform = shift !== 0 ? `translateX(${shift}px)` : '';
+            }
+        });
+
+        const finish = (e: PointerEvent, commit: boolean): void => {
+            if (!active) return;
+            active = false;
+            try {
+                btn.releasePointerCapture(e.pointerId);
+            } catch {
+                /* ignore if pointer capture was already released */
+            }
+            delete btn.dataset.dragging;
+            btn.style.zIndex = '';
+            for (const item of btns) item.style.transform = '';
+            if (moved) {
+                setTimeout(() => {
+                    suppressClick = false;
+                }, 0);
+                if (commit && targetIdx !== srcIdx) {
+                    const nextOrder = [...order];
+                    nextOrder.splice(srcIdx, 1);
+                    nextOrder.splice(targetIdx, 0, type);
+                    this.favorites = new Set(nextOrder);
+                    this.renderFavBar();
+                    this.onReorderFavorites(nextOrder);
+                }
+            }
+        };
+
+        btn.addEventListener('pointerup', (e) => finish(e, true));
+        btn.addEventListener('pointercancel', (e) => finish(e, false));
     }
 
     private makeButton(icon: string, title: string, onClick: () => void): HTMLButtonElement {
@@ -777,16 +1135,18 @@ function ensureStyles(): void {
     }
     s.textContent = css`@layer vela.chrome {
 
-.vela-dtb-hit{width:22px;height:22px;display:flex;align-items:center;justify-content:center;border-radius:${t.radius.md};transition:background ${t.dur.fast} ease,color ${t.dur.fast} ease;}
-.vela-dtb-hit--arrow{width:11px;height:22px;}
-.vela-dtb-btn{position:relative;width:100%;height:30px;flex:none;display:flex;align-items:center;justify-content:center;cursor:pointer;color:inherit;background:transparent;border:none;padding:0;transition:color ${t.dur.fast} ease;}
+.vela-dtb-hit{width:38px;height:38px;display:flex;align-items:center;justify-content:center;border-radius:${t.radius.md};transition:background ${t.dur.fast} ${t.ease},color ${t.dur.fast} ${t.ease},transform ${t.dur.fast} ${t.ease};}
+.vela-dtb-hit--arrow{width:12px;height:38px;}
+.vela-dtb-btn{position:relative;width:100%;height:40px;flex:none;display:flex;align-items:center;justify-content:center;cursor:pointer;color:inherit;background:transparent;border:none;padding:0;transition:color ${t.dur.fast} ease;}
 .vela-dtb-btn:hover{color:${t.fg.bright};}
 .vela-dtb-btn:hover .vela-dtb-hit{background:${t.hover};}
+.vela-dtb-btn:active .vela-dtb-hit{transform:scale(0.92);}
 .vela-dtb-btn[data-active='1']{color:${t.fg.bright};}
 .vela-dtb-btn[data-active='1'] .vela-dtb-hit{background:${t.active};}
-.vela-dtb-cell{position:relative;display:flex;align-items:center;justify-content:center;width:100%;height:30px;}
-.vela-dtb-icon{flex:none;width:26px;height:30px;display:flex;align-items:center;justify-content:center;background:transparent;border:none;color:inherit;cursor:pointer;padding:0;transition:color ${t.dur.fast} ease;}
+.vela-dtb-cell{position:relative;display:flex;align-items:center;justify-content:center;width:100%;height:40px;}
+.vela-dtb-icon{flex:none;width:38px;height:40px;display:flex;align-items:center;justify-content:center;background:transparent;border:none;color:inherit;cursor:pointer;padding:0;transition:color ${t.dur.fast} ease;}
 .vela-dtb-icon:hover{color:${t.fg.bright};}
+.vela-dtb-icon:active .vela-dtb-hit{transform:scale(0.92);}
 .vela-dtb-cell[data-active='1'] .vela-dtb-icon{color:${t.fg.bright};}
 .vela-dtb-cell[data-active='1'] .vela-dtb-icon .vela-dtb-hit{background:${t.active};}
 .vela-dtb-arrow{position:absolute;inset-inline-end:1px;top:50%;transform:translateY(-50%);display:flex;align-items:center;justify-content:center;background:transparent;border:none;color:inherit;cursor:pointer;padding:0;opacity:0;pointer-events:none;transition:opacity ${t.dur.fast} ease,color ${t.dur.fast} ease;}
@@ -798,8 +1158,13 @@ function ensureStyles(): void {
 .vela-dtb-collapse{margin-top:auto;}
 .vela-dtb[data-collapsed='1']>*:not(.vela-dtb-collapse){display:none;}
 .vela-dtb[data-collapsed='1'] .vela-dtb-collapse .vela-dtb-hit{width:14px;}
-.vela-dtb-item{background:transparent;border:none;transition:background ${t.dur.fast} ease;}
+.vela-dtb-flyout{animation:vela-dtb-flyout-in ${t.dur.fast} ${t.ease};}
+.vela-dtb-flyout[data-closing]{animation:vela-dtb-flyout-out ${t.dur.fast} ease forwards;}
+@keyframes vela-dtb-flyout-in{from{opacity:0;transform:translateX(-6px) scale(0.97);}to{opacity:1;transform:translateX(0) scale(1);}}
+@keyframes vela-dtb-flyout-out{from{opacity:1;transform:scale(1);}to{opacity:0;transform:scale(0.97);}}
+.vela-dtb-item{background:transparent;border:none;transition:background ${t.dur.fast} ${t.ease},transform ${t.dur.fast} ${t.ease};}
 .vela-dtb-item:hover{background:${t.hover.strong};}
+.vela-dtb-item:active{transform:scale(0.98);}
 .vela-dtb-badge{width:24px;height:24px;padding:3px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;flex:none;border-radius:${t.radius.md};background:${t.hover};border:1px solid ${t.border};color:${t.fg.muted};transition:background ${t.dur.fast} ease,border-color ${t.dur.fast} ease,color ${t.dur.fast} ease;}
 .vela-dtb-badge:empty{background:transparent;border-color:transparent;}
 .vela-dtb-badge svg{width:100%;height:100%;}
@@ -810,6 +1175,23 @@ function ensureStyles(): void {
 .vela-dtb-item:hover .vela-dtb-star{opacity:.55;}
 .vela-dtb-star:hover{opacity:1 !important;background:${t.hover.strong};}
 .vela-dtb-star.vela-fav{opacity:.95;color:${t.highlight};}
+.vela-dtb-fav-toggle[data-active='1']{color:${t.highlight};}
+.vela-dtb-favbar{position:fixed;display:inline-flex;align-items:center;gap:${t.space[1]};padding:${t.space[1]} ${t.space[2]};border-radius:${t.radius.lg};background:${t.surface};border:1px solid ${t.border.strong};box-shadow:${t.shadow.dialog};color:${t.fg};cursor:grab;touch-action:none;pointer-events:auto;user-select:none;animation:vela-dtb-favbar-in ${t.dur.med} ${t.ease};}
+.vela-dtb-favbar[data-closing]{animation:vela-dtb-favbar-out ${t.dur.fast} ease forwards;}
+@keyframes vela-dtb-favbar-in{from{opacity:0;transform:translateY(-4px) scale(0.96);}to{opacity:1;transform:translateY(0) scale(1);}}
+@keyframes vela-dtb-favbar-out{from{opacity:1;transform:scale(1);}to{opacity:0;transform:scale(0.96);}}
+.vela-dtb-favbar-handle{display:inline-flex;align-items:center;justify-content:center;width:16px;height:38px;color:${t.fg.muted};cursor:grab;touch-action:none;flex:none;transition:color ${t.dur.fast} ${t.ease};}
+.vela-dtb-favbar-handle:hover{color:${t.fg.bright};}
+.vela-dtb-favbar-handle:active{cursor:grabbing;}
+.vela-dtb-favbar-btn{width:38px;height:38px;padding:0;border:none;border-radius:${t.radius.md};background:transparent;color:${t.fg.muted};display:inline-flex;align-items:center;justify-content:center;cursor:pointer;touch-action:none;flex:none;transition:background ${t.dur.fast} ${t.ease},color ${t.dur.fast} ${t.ease},transform ${t.dur.fast} ${t.ease};}
+.vela-dtb-favbar-btn:hover{background:${t.hover};color:${t.fg.bright};}
+.vela-dtb-favbar-btn:active{transform:scale(0.92);}
+.vela-dtb-favbar-btn[data-active='1']{background:${t.active};color:${t.fg.bright};}
+.vela-dtb-favbar-btn[data-dragging='1']{cursor:grabbing;background:${t.hover};color:${t.fg.bright};box-shadow:${t.shadow.dialog};transition:none;}
+.vela-dtb-favbar-empty{padding:0 ${t.space[1]};font-size:${t.fontSize.md};color:${t.fg.muted};white-space:nowrap;}
+.vela-dtb-favbar-close{width:22px;height:22px;padding:0;border:none;border-radius:${t.radius.md};background:transparent;color:${t.fg.muted};display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none;transition:background ${t.dur.fast} ${t.ease},color ${t.dur.fast} ${t.ease},transform ${t.dur.fast} ${t.ease};}
+.vela-dtb-favbar-close:hover{background:${t.hover};color:${t.fg.bright};}
+.vela-dtb-favbar-close:active{transform:scale(0.92);}
 }`;
 }
 
@@ -830,21 +1212,23 @@ const ARROW_ICON = icon('chevron-right');
 const CHECK_ICON = icon('check');
 const STAR_ICON = icon('star');
 const STAR_FILLED_ICON = icon('star-filled');
+const GRIP_ICON = icon('grip');
+const CLOSE_ICON = icon('close');
 
-/** Force an inline SVG icon to fill its 18px slot. */
+/** Force an inline SVG icon to fill its slot. */
 function sizedIcon(svg: string): string {
     return svg.replace('<svg ', '<svg width="100%" height="100%" ');
 }
 
-/** Wrap an SVG in a centered, fixed-size span (default 18px) so it sits consistently in a button. */
-function iconSpan(svg: string, size = 18): string {
+/** Wrap an SVG in a centered, fixed-size span so it sits consistently in a button. */
+function iconSpan(svg: string, size = TOOLBAR_ICON_SIZE): string {
     if (!svg) return '';
     return `<span style="width:${size}px;height:${size}px;display:flex;align-items:center;justify-content:center;">${sizedIcon(svg)}</span>`;
 }
 
 /** A button's inner content: the glyph inside a centered square (`.vela-dtb-hit`) that carries the
  *  hover/active highlight, so the tint hugs the icon instead of stretching across the whole row. */
-function hitHtml(svg: string, iconSize = 18): string {
+function hitHtml(svg: string, iconSize = TOOLBAR_ICON_SIZE): string {
     return `<span class="vela-dtb-hit">${iconSpan(svg, iconSize)}</span>`;
 }
 

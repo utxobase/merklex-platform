@@ -87,9 +87,12 @@ export function layouts(i18n?: Translator | null): LayoutDefinition[] {
     return [...registry.values()].map((def) => inLanguage(def, i18n));
 }
 
-/** Canonical slot ids `c1`…`cN`. */
-function slots(n: number): Array<{ id: string }> {
-    return Array.from({ length: n }, (_, i) => ({ id: `c${i + 1}` }));
+/** Canonical slot ids `c1`…`cN`, optionally bound to matching named grid areas. */
+function slots(n: number, withArea = false): Array<{ id: string; area?: string }> {
+    return Array.from({ length: n }, (_, i) => {
+        const id = `c${i + 1}`;
+        return withArea ? { id, area: id } : { id };
+    });
 }
 
 /** Register the built-in presets (idempotent — called by the workspace entry point). */
@@ -99,6 +102,79 @@ export function registerBuiltinLayouts(): void {
     registerLayout({ id: '2v', label: msg('workspace.layout.stacked', '2 stacked'), cols: [1], rows: [1, 1], cells: slots(2) });
     registerLayout({ id: '4', label: msg('workspace.layout.grid4', '4 grid'), cols: [1, 1], rows: [1, 1], cells: slots(4) });
     registerLayout({ id: '8', label: msg('workspace.layout.grid8', '8 grid'), cols: [1, 1, 1, 1], rows: [1, 1], cells: slots(8) });
+    // Mixed row + column odd-count layouts (unable to express on a uniform rows x cols grid).
+    registerLayout({
+        id: '3l',
+        label: msg('workspace.layout.mixed3Left', '3 · Left + 2 stacked'),
+        cols: [1.3, 1],
+        rows: [1, 1],
+        areas: ['c1 c2', 'c1 c3'],
+        cells: slots(3, true),
+    });
+    registerLayout({
+        id: '3r',
+        label: msg('workspace.layout.mixed3Right', '3 · 2 stacked + Right'),
+        cols: [1, 1.3],
+        rows: [1, 1],
+        areas: ['c1 c3', 'c2 c3'],
+        cells: slots(3, true),
+    });
+    registerLayout({
+        id: '3t',
+        label: msg('workspace.layout.mixed3Top', '3 · Wide top + 2'),
+        cols: [1, 1],
+        rows: [1.25, 1],
+        areas: ['c1 c1', 'c2 c3'],
+        cells: slots(3, true),
+    });
+    registerLayout({
+        id: '3b',
+        label: msg('workspace.layout.mixed3Bottom', '3 · 2 top + Wide bottom'),
+        cols: [1, 1],
+        rows: [1, 1.25],
+        areas: ['c1 c2', 'c3 c3'],
+        cells: slots(3, true),
+    });
+    registerLayout({
+        id: '4l',
+        label: msg('workspace.layout.mixed4Left', '4 · Left + 3 stacked'),
+        cols: [1.3, 1],
+        rows: [1, 1, 1],
+        areas: ['c1 c2', 'c1 c3', 'c1 c4'],
+        cells: slots(4, true),
+    });
+    registerLayout({
+        id: '4t',
+        label: msg('workspace.layout.mixed4Top', '4 · Wide top + 3'),
+        cols: [1, 1, 1],
+        rows: [1.25, 1],
+        areas: ['c1 c1 c1', 'c2 c3 c4'],
+        cells: slots(4, true),
+    });
+    registerLayout({
+        id: '5t',
+        label: msg('workspace.layout.mixed5TopBottom', '5 · 2 top + 3 bottom'),
+        cols: [1, 1, 1, 1, 1, 1],
+        rows: [1, 1],
+        areas: ['c1 c1 c1 c2 c2 c2', 'c3 c3 c4 c4 c5 c5'],
+        cells: slots(5, true),
+    });
+    registerLayout({
+        id: '5l',
+        label: msg('workspace.layout.mixed5Left', '5 · Left + 4 grid'),
+        cols: [1.3, 1, 1],
+        rows: [1, 1],
+        areas: ['c1 c2 c3', 'c1 c4 c5'],
+        cells: slots(5, true),
+    });
+    registerLayout({
+        id: '7l',
+        label: msg('workspace.layout.mixed7Left', '7 · Left + 6 grid'),
+        cols: [1.25, 1, 1, 1],
+        rows: [1, 1],
+        areas: ['c1 c2 c3 c4', 'c1 c5 c6 c7'],
+        cells: slots(7, true),
+    });
 }
 
 // ── dynamic layouts (the topbar's grid picker) ──────────────────────────────

@@ -91,7 +91,9 @@ const injectStyles = defineStyles(
                 text-align: start;
                 transition:
                     background ${t.dur.fast} ease,
-                    border-color ${t.dur.fast} ease;
+                    border-color ${t.dur.fast} ease,
+                    transform ${t.dur.med} ${t.ease},
+                    box-shadow ${t.dur.med} ${t.ease};
 
                 &:where(:not([hidden])) {
                     display: flex;
@@ -112,6 +114,8 @@ const injectStyles = defineStyles(
                 }
                 &[data-clickable]:not([data-disabled]):hover {
                     border-color: ${t.border.strong};
+                    transform: translateY(-2px);
+                    box-shadow: ${t.shadow};
                 }
                 &[data-selected],
                 &[data-selected][data-clickable]:hover {

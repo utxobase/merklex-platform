@@ -253,6 +253,8 @@ export interface VisibleRange {
 export interface VisibleRangeOptions {
     /** Keep the configured right margin (whitespace past `range.to`) inside the frame. */
     rightMargin?: boolean;
+    /** Smoothly glide the viewport to the target range when chart animations are enabled. */
+    animate?: boolean;
 }
 
 /** A user-initiated pane action reported by the renderer (hover buttons / double-clicks). */
@@ -581,6 +583,10 @@ export interface IChartRenderer {
      * Optional — a renderer without an in-chart theme control omits it.
      */
     onThemeSelect?(cb: (theme: ThemeId) => void): Unsubscribe;
+    /** Report a theme-contrast adjustment (`0..100`) from the settings dialog's Canvas → Theme block. */
+    onThemeContrastSelect?(cb: (contrast: number) => void): Unsubscribe;
+    /** Sync the settings dialog's contrast slider + logical base theme id (`black`/`dark`/`light`). */
+    setThemeContrastState?(contrast: number, themeId?: ThemeId): void;
 
     /**
      * Move keyboard focus onto the chart's interactive surface (the element its keyboard
@@ -637,4 +643,32 @@ export interface IChartRenderer {
      * intents (up); a renderer without drawing tools simply omits it.
      */
     readonly userDrawingsPort?: IDrawingsRendererPort;
+
+    /** Render the current list of horizontal price alert lines on the price pane. */
+    setPriceAlerts?(alerts: readonly PriceAlertView[]): void;
+
+    /** Toggle interactive canvas pick mode (dotted preview line; click to set an alert). */
+    setPriceAlertPicking?(picking: boolean): void;
+
+    /** Fired when the user adds a price alert from the price-scale `+` button or canvas click. */
+    onPriceAlertAdd?(cb: (price: number) => void): Unsubscribe;
+
+    /** Fired when the user drags an existing price alert line to a new price. */
+    onPriceAlertMove?(cb: (id: string, price: number) => void): Unsubscribe;
+
+    /** Fired when the user deletes a price alert via its canvas delete button. */
+    onPriceAlertDelete?(cb: (id: string) => void): Unsubscribe;
+
+    /** Fired when the user toggles the sound bell on a price alert pill. */
+    onPriceAlertSoundToggle?(cb: (id: string, sound: boolean) => void): Unsubscribe;
+}
+
+/** Minimal price-alert view projected onto the price pane. */
+export interface PriceAlertView {
+    id: string;
+    price: number;
+    label?: string;
+    triggered?: boolean;
+    /** Whether playing the alert ring is active for this alert (defaults to true). */
+    sound?: boolean;
 }

@@ -2,7 +2,7 @@ import type { IChartRenderer, VisibleRange, ChartExportPayload } from './core/po
 import type { ScriptingEngine } from './core/ports/ScriptingEngine';
 import type { MarketDataFeed, SymbolFacts } from './core/ports/MarketDataFeed';
 import type { VisibleRangePreset } from './core/visible-range';
-import type { VelaOptions, VelaTheme, MarketSwitch, MarketSnapshot, AddIndicatorOptions } from './core/options';
+import type { VelaOptions, VelaTheme, ThemeId, MarketSwitch, MarketSnapshot, AddIndicatorOptions } from './core/options';
 import { resolveAnimations } from './core/options';
 import type { InputValue } from './core/model/inputs';
 import type { IndicatorHandle } from './core/IndicatorHandle';
@@ -12,7 +12,7 @@ import type { VelaEventMap } from './core/events/types';
 import type { ScriptRun, ScriptRunResult } from './core/script-run';
 import { EngineOrchestrator, type ResolvedConfig } from './core/engine/EngineOrchestrator';
 import type { SceneInspection } from './core/engine/inspect';
-import { resolveTheme } from './core/theme';
+import { resolveTheme, themeIdOf } from './core/theme';
 import { RendererControl } from './core/RendererControl';
 import { rendererDefaults } from './core/renderer-defaults';
 import { PanesControl } from './core/PanesControl';
@@ -118,6 +118,7 @@ export class Vela {
             },
             live: options.live ?? false,
             theme,
+            themeId: typeof options.theme === 'string' ? options.theme : themeIdOf(theme),
             defaultLanguage: options.defaultLanguage ?? engines[0]?.language ?? 'pine',
             drawings: options.drawings,
             volume: options.volume ?? true, // the volume indicator is on by default
@@ -490,8 +491,8 @@ export class Vela {
     }
 
     /** Set the visible time range explicitly (epoch-ms). Use for a custom date range. */
-    setVisibleRange(range: VisibleRange): this {
-        this.orchestrator.setVisibleRange(range);
+    setVisibleRange(range: VisibleRange, opts?: { animate?: boolean }): this {
+        this.orchestrator.setVisibleRange(range, opts);
         return this;
     }
 
@@ -512,8 +513,8 @@ export class Vela {
      * `'3M'`, `'6M'`, `'1Y'`, `'YTD'`, or `'ALL'`. A preset deeper than the loaded
      * history simply frames everything (it doesn't fetch more bars).
      */
-    setVisibleRangePreset(preset: VisibleRangePreset): this {
-        this.orchestrator.setVisibleRangePreset(preset);
+    setVisibleRangePreset(preset: VisibleRangePreset, opts?: { animate?: boolean }): this {
+        this.orchestrator.setVisibleRangePreset(preset, opts);
         return this;
     }
 
@@ -530,7 +531,23 @@ export class Vela {
      * were inherited from the previous theme.
      */
     setTheme(theme: NonNullable<VelaOptions['theme']>): this {
-        this.orchestrator.setTheme(resolveTheme(theme));
+        this.orchestrator.setTheme(resolveTheme(theme), typeof theme === 'string' ? theme : undefined);
+        return this;
+    }
+
+    /** Logical base theme identifier (`'dark'`, `'light'`, `'black'`, or custom id). */
+    get themeId(): ThemeId {
+        return this.orchestrator.getThemeId();
+    }
+
+    /** Current theme contrast level (`0..100`, default `50`). */
+    get themeContrast(): number {
+        return this.orchestrator.getThemeContrast();
+    }
+
+    /** Adjust charting theme contrast (`0..100`, default `50`) live without reloading. */
+    setThemeContrast(contrast: number): this {
+        this.orchestrator.setThemeContrast(contrast);
         return this;
     }
 

@@ -25,6 +25,7 @@ import { css } from '@luxalgo/vela-ui/css';
 import { t } from '@luxalgo/vela-ui/t';
 
 const STYLE_ID = 'vela-widget-statusline';
+const STATUSLINE_LEGEND_GAP_PX = 6;
 const CSS = css`@layer vela.chrome {
 
 .vela-statusline {
@@ -152,10 +153,11 @@ const CSS = css`@layer vela.chrome {
  * CARRY a status line (the marker class set by the Statusline constructor) — the
  * stylesheet is document-global, so a bare attribute selector here would shift every
  * chart on the page, including statusline-less ones. */
-.vela-has-statusline [${LEGEND_AT_TOP_ATTR}] { transform: translateY(26px); }
+/* Single-line height (~26px) + 6px clearance = 32px fallback; stacked = 54px fallback. */
+.vela-has-statusline [${LEGEND_AT_TOP_ATTR}] { transform: translateY(var(--_sl-shift, 32px)); }
 /* A stacked chip is two lines tall — the legend shifts one more line. fit() flags the
  * host whenever the ladder lands on a stacked layout. */
-.vela-has-statusline.vela-sl-stacked-host [${LEGEND_AT_TOP_ATTR}] { transform: translateY(40px); }
+.vela-has-statusline.vela-sl-stacked-host [${LEGEND_AT_TOP_ATTR}] { transform: translateY(var(--_sl-shift, 54px)); }
 /* Mobile: the same ladder at the phone's type scale — the width alone decides how much
  * of the readout fits, exactly as on a narrow desktop chart. */
 [data-layout='mobile'] .vela-statusline { font-size: ${t.fontSize.sm}; }
@@ -428,10 +430,14 @@ export class Statusline {
         this.valuesRow.append(this.ohlcEl, this.changeEl, this.eyeEl);
         this.el.append(this.identityRow, this.valuesRow);
         host.appendChild(this.el);
-        // The ladder measures against the plot width — re-fit on every host resize.
+        // The ladder measures against the plot width — re-fit on every host/chip resize.
         if (typeof ResizeObserver !== 'undefined') {
-            this.fitRO = new ResizeObserver(() => this.fit());
+            this.fitRO = new ResizeObserver((entries) => {
+                if (entries.some((e) => e.target === host)) this.fit();
+                this.syncLegendShift();
+            });
             this.fitRO.observe(host);
+            this.fitRO.observe(this.el);
         }
         doc.fonts?.addEventListener('loadingdone', this.onFontsLoaded);
         // The tooltips portal to the nearest `.vela-ui` ancestor for theme tokens — resolve
@@ -484,6 +490,18 @@ export class Statusline {
         this.el.classList.toggle('vela-sl-stacked', layout.stacked);
         this.host.classList.toggle('vela-sl-stacked-host', layout.stacked);
         this.renderValues();
+        this.syncLegendShift();
+    }
+
+    /** Push the measured status-line height (+ clearance gap) to `--_sl-shift` so top legends never overlap. */
+    private syncLegendShift(): void {
+        const rectH = this.el.getBoundingClientRect().height;
+        const measured = Number.isFinite(rectH) && rectH > 0 ? rectH : this.el.offsetHeight;
+        if (measured > 0) {
+            this.host.style.setProperty('--_sl-shift', `${Math.ceil(measured) + STATUSLINE_LEGEND_GAP_PX}px`);
+        } else {
+            this.host.style.removeProperty('--_sl-shift');
+        }
     }
 
     /**
@@ -700,6 +718,7 @@ export class Statusline {
         this.eyeTip.destroy();
         this.marketBubble.destroy();
         this.host.classList.remove('vela-has-statusline', 'vela-sl-stacked-host'); // the legend shift leaves with the line
+        this.host.style.removeProperty('--_sl-shift');
         this.el.remove();
     }
 

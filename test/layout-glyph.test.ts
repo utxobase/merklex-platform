@@ -36,6 +36,10 @@ describe('layoutGlyph', () => {
         expect(seams(layoutGlyph(builtin('2v')))).toBe('M1.5 8H14.5');
         expect(seams(layoutGlyph(builtin('4')))).toBe('M8 1.5V14.5M1.5 8H14.5');
         expect(seams(layoutGlyph(builtin('8')))).toBe('M4.75 1.5V14.5M8 1.5V14.5M11.25 1.5V14.5M1.5 8H14.5');
+        expect(seams(layoutGlyph(builtin('3t')))).toBe('M8 8.72V14.5M1.5 8.72H14.5');
+        expect(seams(layoutGlyph(builtin('4l')))).toBe('M8.85 1.5V14.5M8.85 5.83H14.5M8.85 10.17H14.5');
+        expect(seams(layoutGlyph(builtin('4t')))).toBe('M5.83 8.72V14.5M10.17 8.72V14.5M1.5 8.72H14.5');
+        expect(seams(layoutGlyph(builtin('5t')))).toBe('M5.83 8V14.5M8 1.5V8M10.17 8V14.5M1.5 8H14.5');
     });
 
     it('draws the picker-composed grids', () => {

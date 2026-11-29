@@ -127,6 +127,8 @@ const LEGEND_ICON_PX = 16;
 const LEGEND_CTL_PX = 18;
 const LEGEND_ROW_PAD_Y = 2;
 const LEGEND_ROW_PAD_X = 6;
+/** Vertical gap between stacked indicator rows in a pane legend. */
+const LEGEND_ROW_GAP_PX = 4;
 /** Inset of the legend column from the plot's left edge. */
 const LEGEND_LEFT_PX = 10;
 /** Air the legend column keeps before the price scale — rows never run under it. */
@@ -740,7 +742,7 @@ export class InputsUI {
             // its on-screen bounds) — e.g. to re-anchor its own per-pane overlays.
             lg.dataset.velaPane = paneId;
             lg.style.cssText =
-                `position:absolute;left:${LEGEND_LEFT_PX}px;z-index:5;display:flex;flex-direction:column;align-items:flex-start;gap:0;pointer-events:none;font:12px -apple-system,Segoe UI,sans-serif;`;
+                `position:absolute;left:${LEGEND_LEFT_PX}px;z-index:5;display:flex;flex-direction:column;align-items:flex-start;gap:${LEGEND_ROW_GAP_PX}px;pointer-events:none;font:12px -apple-system,Segoe UI,sans-serif;`;
             // Chart-theme tokens so action-button hovers wash against the plot surface the
             // rows sit on (the wrapper beneath may carry the host's stable chrome surface).
             applyChromeTokens(lg, this.theme);
@@ -844,7 +846,7 @@ export class InputsUI {
         // near-white count on a white chip. Extra margin-top clears the last indicator
         // title; the legend column's own 3px gap is too tight under a bordered chip.
         const ink = this.theme.textColor;
-        btn.style.cssText = `pointer-events:auto;display:inline-flex;align-items:center;gap:4px;background:${this.theme.background};color:${ink};border:1px solid ${this.theme.borderColor};border-radius:4px;padding:2px 6px;margin-top:6px;cursor:pointer;font:inherit;line-height:0;`;
+        btn.style.cssText = `pointer-events:auto;display:inline-flex;align-items:center;gap:4px;background:${this.theme.background};color:${ink};border:1px solid ${this.theme.borderColor};border-radius:4px;padding:2px 6px;margin-top:2px;cursor:pointer;font:inherit;line-height:0;`;
         btn.replaceChildren();
         const icon = document.createElement('span');
         // Slightly muted against the count — currentColor rides the button's ink.

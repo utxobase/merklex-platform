@@ -18,7 +18,7 @@ import { nextUid, normalizeProps, runMachine, spreadProps, type HandleOf } from 
 export const tabsDef = defineComponent({
     name: 'tabs',
     parts: ['list', 'trigger', 'icon', 'count', 'label', 'description', 'content'],
-    settings: { 'track-radius': '8px', 'trigger-radius': t.radius.md, 'filled-radius': '5px', 'soft-radius': '8px', 'count-radius': '8px' },
+    settings: { 'track-radius': t.radius.lg, 'trigger-radius': t.radius.md, 'filled-radius': t.radius.md, 'soft-radius': t.radius.md, 'count-radius': t.radius.sm },
 });
 
 export const tabsVariants = variants({ variant: ['default', 'line', 'filled', 'soft', 'nav'] });
@@ -138,6 +138,11 @@ export const TABS_CSS = css`
                 cursor: pointer;
                 white-space: nowrap;
                 -webkit-tap-highlight-color: transparent;
+                transition:
+                    background ${t.dur.fast} ease,
+                    color ${t.dur.fast} ease,
+                    border-color ${t.dur.fast} ease,
+                    transform ${t.dur.fast} ${t.ease};
 
                 &[data-disabled] {
                     cursor: default;
@@ -146,6 +151,9 @@ export const TABS_CSS = css`
                 &:focus-visible {
                     outline: 2px solid ${t.focus};
                     outline-offset: -2px;
+                }
+                &:not([data-disabled]):active {
+                    transform: scale(0.96);
                 }
                 &[data-variant='default'] {
                     display: inline-flex;

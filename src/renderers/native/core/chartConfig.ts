@@ -1,6 +1,6 @@
 import type { LineStyle } from '../../../core/model/series';
 import { chartTypes, settingsRowValueKeys, type SettingsRowDescriptor } from '../../../chart-types/registry';
-import { withAlpha } from '../../../core/color';
+import { isDarkColor, withAlpha } from '../../../core/color';
 import { ACCENT, BEARISH, BULLISH, CHIP_PLATE, CROSSHAIR, SERIES_LINE, WARNING } from '../../../core/palette';
 import type { PriceStyle } from '../../../core/options';
 import type { ScaleMode } from './SceneGraph';
@@ -47,6 +47,20 @@ export const COLUMNS_FILL_ALPHA = 0.5;
 export { withAlpha } from '../../../core/color';
 
 // ── live style store (renderer-owned; null color ⇒ inherit theme) ──
+export type BackgroundType = 'solid' | 'gradient';
+
+export interface CanvasAppearanceStyle {
+    backgroundType: BackgroundType;
+    /** Bottom gradient color when `backgroundType === 'gradient'`; `null` ⇒ derive from theme background. */
+    backgroundSecondary: string | null;
+    gridVertStyle: LineStyle;
+    gridHorzStyle: LineStyle;
+    /** Grid stroke opacity multiplier (0.05–1). */
+    gridOpacity: number;
+    /** Grid stroke width in CSS px (0.5–3). */
+    gridWidth: number;
+}
+
 export interface GridLineStyle {
     visible: boolean;
     /** `null` ⇒ inherit `theme.gridColor`. */
@@ -188,6 +202,12 @@ export interface ChartStyle {
     baseline: BaselineSeriesStyle;
     columns: ColumnsSeriesStyle;
     sessions: SessionShadeStyle;
+    canvas: CanvasAppearanceStyle;
+}
+
+/** Default bottom gradient stop derived from `background`'s luminance class. */
+export function defaultSecondaryBackground(background: string): string {
+    return isDarkColor(background) ? '#0b0d11' : '#eef2f7'; // palette-exempt: default bottom gradient stops for dark/light canvas fills
 }
 
 /** A fresh live style store with every value at its "inherit / current behavior" default. */
@@ -198,6 +218,14 @@ export function defaultChartStyle(): ChartStyle {
         margins: { ...DEFAULT_MARGINS },
         gridVert: { visible: true, color: null },
         gridHorz: { visible: true, color: null },
+        canvas: {
+            backgroundType: 'solid',
+            backgroundSecondary: null,
+            gridVertStyle: 'solid',
+            gridHorzStyle: 'solid',
+            gridOpacity: 1,
+            gridWidth: 1,
+        },
         borderColor: null,
         separatorColor: null,
         crosshair: { color: CROSSHAIR, width: 1, style: 'dashed', opacity: 0.4, labelBackground: CHIP_PLATE },
@@ -375,6 +403,15 @@ export interface ChartConfig {
         candles: number;
         series: Record<string, number>;
     };
+    /** Extended plot canvas appearance (background fill mode/gradient and grid line style/width/opacity). */
+    canvas: {
+        backgroundType: BackgroundType;
+        backgroundSecondary: string;
+        gridVertStyle: LineStyle;
+        gridHorzStyle: LineStyle;
+        gridOpacity: number;
+        gridWidth: number;
+    };
 }
 
 // ── validators (loose but safe: a chart consumes arbitrary CSS color strings) ──
@@ -536,6 +573,15 @@ function isLineStyle(v: unknown): v is LineStyle {
 }
 function isPriceStyle(v: unknown): v is PriceStyle {
     return typeof v === 'string' && priceStyleIds().includes(v);
+}
+function isBackgroundType(v: unknown): v is BackgroundType {
+    return v === 'solid' || v === 'gradient';
+}
+function clampGridWidth(v: number): number {
+    return v < 0.5 ? 0.5 : v > 3 ? 3 : v;
+}
+function clampGridOpacity(v: number): number {
+    return v < 0.05 ? 0.05 : v > 1 ? 1 : v;
 }
 function isScaleMode(v: unknown): v is ScaleMode {
     return v === 'price' || v === 'percent' || v === 'indexed';
@@ -733,6 +779,7 @@ export function mergeConfig(base: ChartConfig, patch: unknown): ChartConfig {
     const sessions = asObject(p.sessions);
     const stacking = asObject(p.stacking);
     const stackSeries = asObject(stacking.series);
+    const canvas = asObject(p.canvas);
 
     return {
         version: CHART_CONFIG_VERSION,
@@ -864,6 +911,14 @@ export function mergeConfig(base: ChartConfig, patch: unknown): ChartConfig {
                 ...base.stacking.series,
                 ...Object.fromEntries(Object.entries(stackSeries).filter(([, z]) => isNum(z)) as Array<[string, number]>),
             },
+        },
+        canvas: {
+            backgroundType: isBackgroundType(canvas.backgroundType) ? canvas.backgroundType : base.canvas.backgroundType,
+            backgroundSecondary: isColor(canvas.backgroundSecondary) ? canvas.backgroundSecondary : base.canvas.backgroundSecondary,
+            gridVertStyle: isLineStyle(canvas.gridVertStyle) ? canvas.gridVertStyle : base.canvas.gridVertStyle,
+            gridHorzStyle: isLineStyle(canvas.gridHorzStyle) ? canvas.gridHorzStyle : base.canvas.gridHorzStyle,
+            gridOpacity: isNum(canvas.gridOpacity) ? clampGridOpacity(canvas.gridOpacity) : base.canvas.gridOpacity,
+            gridWidth: isNum(canvas.gridWidth) ? clampGridWidth(canvas.gridWidth) : base.canvas.gridWidth,
         },
     };
 }

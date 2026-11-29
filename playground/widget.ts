@@ -18,11 +18,24 @@ import { VelaWorkspace } from '../src/workspace';
 import { BinanceProvider } from '../src/data/providers/binance';
 import { CoinbaseProvider } from '../src/data/providers/coinbase';
 import { HyperliquidProvider } from '../src/data/providers/hyperliquid';
-import { PineScriptEngine } from '../src/core/engine/pine-engine';
+import { PineWorkerEngine } from '@luxalgo/vela-pinets';
 import { COMMUNITY_INDICATORS } from '../src/core/engine/community-scripts';
 import { addSampleMarks } from './marks';
 import { DemoEngine, DEMO_SCRIPTS } from './demo-engine';
 import { playgroundStorage } from './persistence';
+import { registerWatchlistPanel } from '../src/widget/watchlist';
+import { registerPineEditorPanel } from '../src/widget/pine-editor-panel';
+import { registerNewsPanel } from '../src/widget/news';
+import { registerEventsPanel } from '../src/widget/events';
+import { registerHyperliquidPanel } from '../src/widget/hyperliquid';
+import { registerCoinglassPanel } from '../src/widget/coinglass';
+
+registerWatchlistPanel();
+registerPineEditorPanel();
+registerNewsPanel();
+registerEventsPanel();
+registerHyperliquidPanel();
+registerCoinglassPanel();
 
 // The playground's CUSTOM persistence (shared with the workspace page): with `persist`
 // on, the shell saves and restores EVERYTHING through this adapter — prefs, renderer
@@ -45,14 +58,18 @@ const ws = new VelaWorkspace('#chart', {
         hyperliquid: () => new HyperliquidProvider(),
     },
     engines: {
-        pine: () => new PineScriptEngine(),
+        // PineTS executes full Pine v5/v6 syntax away from the chart's render thread.
+        pine: () => new PineWorkerEngine(),
         demo: () => new DemoEngine(),
     },
     defaultLanguage: 'pine',
     indicators: [...COMMUNITY_INDICATORS],
+    sidebar: true,
+    pineEditor: false,
+    animations: { zoom: true, pan: true, liveBar: true },
 
     // ── The rest of the CHART options, at their defaults — uncomment to play ─────────
-    // bars: 1000,                     // history depth to load (paints progressively: newest window first)
+    bars: 5000,                     // initial history depth (~7 months @ 1h; older bars lazy-load on scroll)
     // settings: { hidden: ['advanced'] }, // hide settings-dialog entries by id — a tab ('advanced'), a
     //                                 //  group ('canvas.grid'), or a row; ids via chart.renderer.listSettingsIds()
     // data: myBars,                   // offline OHLCV[] — replaces the provider entirely (no fetches, no live)
@@ -183,7 +200,7 @@ registerWidgetAction({
             codeRun = document.createElement('button');
             codeRun.textContent = 'Run';
             codeRun.style.cssText =
-                'all:unset;margin-top:8px;padding:6px 18px;border-radius:var(--vela-radius-sm);background:var(--vela-accent);color:#0b0e14;font-weight:600;cursor:pointer;';
+                'all:unset;margin-top:8px;padding:7px 20px;border-radius:999px;background:var(--vela-accent);color:#0b0e14;font-weight:600;cursor:pointer;transition:opacity 120ms ease,transform 120ms cubic-bezier(0.22,1,0.36,1);display:inline-flex;align-items:center;';
             codeStatus = document.createElement('div');
             codeStatus.style.cssText = 'margin-top:8px;min-height:1.3em;font-size:var(--vela-font-size-md);white-space:pre-wrap;';
             codeDialog = new Dialog({

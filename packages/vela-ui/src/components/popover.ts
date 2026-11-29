@@ -104,6 +104,31 @@ export const POPOVER_CSS = css`
             &[data-position='absolute'] {
                 position: absolute;
             }
+            animation: vela-popover-in ${t.dur.fast} ${t.ease};
+
+            &[data-closing] {
+                animation: vela-popover-out ${t.dur.fast} ease forwards;
+            }
+        }
+        @keyframes vela-popover-in {
+            from {
+                opacity: 0;
+                transform: translateY(-4px) scale(0.97);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0) scale(1);
+            }
+        }
+        @keyframes vela-popover-out {
+            from {
+                opacity: 1;
+                transform: scale(1);
+            }
+            to {
+                opacity: 0;
+                transform: scale(0.97);
+            }
         }
     }
 `;

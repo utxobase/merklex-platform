@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Merklex</title>
+        <style>
+            html,
+            body {
+                margin: 0;
+                height: 100%;
+                background: #131722;
+                color: #d1d4dc;
+                font-family: -apple-system, system-ui, sans-serif;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+            }
+            main {
+                text-align: center;
+                padding: 24px;
+            }
+            h1 {
+                font-size: 22px;
+                font-weight: 600;
+                color: #f0f3fa;
+                margin: 0 0 6px;
+            }
+            p {
+                margin: 0 0 18px;
+                color: #868a96;
+                font-size: 13px;
+            }
+            .status-pill {
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                padding: 5px 12px;
+                margin: 0 0 24px;
+                border-radius: 999px;
+                background: #1c1d20;
+                border: 1px solid #2a2b30;
+                color: #a6aab8;
+                font-size: 12px;
+            }
+            nav {
+                display: flex;
+                gap: 16px;
+                justify-content: center;
+                flex-wrap: wrap;
+            }
+            a.card {
+                display: block;
+                width: 220px;
+                padding: 22px 18px;
+                border: 1px solid #2a2b30;
+                border-radius: 16px;
+                background: #1c1d20;
+                color: inherit;
+                text-decoration: none;
+                transition:
+                    border-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
+                    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+                    box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1);
+                animation: card-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+            }
+            a.card:nth-child(2) {
+                animation-delay: 60ms;
+            }
+            a.card:hover {
+                border-color: #2962ff;
+                transform: translateY(-4px);
+                box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+            }
+            a.card:active {
+                transform: translateY(-1px) scale(0.98);
+            }
+            @keyframes card-in {
+                from {
+                    opacity: 0;
+                    transform: translateY(10px) scale(0.97);
+                }
+                to {
+                    opacity: 1;
+                    transform: translateY(0) scale(1);
+                }
+            }
+            a.card b {
+                display: block;
+                font-size: 15px;
+                color: #f0f3fa;
+                margin-bottom: 6px;
+            }
+            a.card span {
+                font-size: 12px;
+                color: #868a96;
+                line-height: 1.5;
+            }
+        </style>
+    </head>
+    <body>
+        <main>
+            <h1>Merklex</h1>
+            <p>Choose a charting surface powered by Vela, Firebase Auth, and PostgreSQL sync.</p>
+            <div class="status-pill" id="status-pill">Checking services…</div>
+            <nav>
+                <a class="card" href="./widget.html">
+                    <b>Single chart</b>
+                    <span>Full chart widget with topbar, pickers, indicators, drawings, and status line.</span>
+                </a>
+                <a class="card" href="./workspace.html">
+                    <b>VelaWorkspace</b>
+                    <span>Multi-chart grid: synchronized layouts, tabs, watchlist, Pine editor, and saved views.</span>
+                </a>
+            </nav>
+        </main>
+        <script type="module" src="./src/landing.ts"></script>
+    </body>
+</html>

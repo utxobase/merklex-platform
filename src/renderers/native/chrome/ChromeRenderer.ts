@@ -317,10 +317,33 @@ export class ChromeRenderer {
      * this same full span.
      */
     private drawPaneSeparators(ctx: CanvasRenderingContext2D, scene: SceneGraph, theme: VelaTheme, fullW: number, panes: PaneNode[]): void {
-        ctx.fillStyle = scene.style.separatorColor ?? theme.borderColor;
+        const sepColor = scene.style.separatorColor ?? theme.borderColor;
+        const hasGrad = typeof ctx.createLinearGradient === 'function';
         for (const pane of panes) {
             if (pane.order <= 0) continue; // no separator above the topmost (price) pane
-            ctx.fillRect(0, Math.round(pane.bounds.top) - 1, fullW, PANE_SEPARATOR_PX);
+            const y = Math.round(pane.bounds.top);
+            if (!hasGrad || fullW <= 0) {
+                ctx.fillStyle = sepColor;
+                ctx.fillRect(0, y - 1, fullW, PANE_SEPARATOR_PX);
+                continue;
+            }
+            // Soft vertical feather blending adjacent panes smoothly across the divider boundary.
+            const fade = 9;
+            const vGrad = ctx.createLinearGradient(0, y - fade, 0, y + fade);
+            vGrad.addColorStop(0, withAlpha(sepColor, 0));
+            vGrad.addColorStop(0.5, withAlpha(sepColor, 0.22));
+            vGrad.addColorStop(1, withAlpha(sepColor, 0));
+            ctx.fillStyle = vGrad;
+            ctx.fillRect(0, y - fade, fullW, fade * 2);
+
+            // Delicate hairline along the exact split center, tapered softly toward the edges.
+            const hGrad = ctx.createLinearGradient(0, y, fullW, y);
+            hGrad.addColorStop(0, withAlpha(sepColor, 0.18));
+            hGrad.addColorStop(0.08, withAlpha(sepColor, 0.72));
+            hGrad.addColorStop(0.92, withAlpha(sepColor, 0.72));
+            hGrad.addColorStop(1, withAlpha(sepColor, 0.18));
+            ctx.fillStyle = hGrad;
+            ctx.fillRect(0, y, fullW, 1);
         }
     }
 

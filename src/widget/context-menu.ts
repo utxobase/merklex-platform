@@ -2,6 +2,7 @@
 // (price axis / time axis / chart body) and current renderer feature states; the menu
 // itself is the kit ContextMenu, opened at the pointer.
 import type { Vela } from '../Vela';
+import { msg } from '../core/i18n/message';
 import { textOf } from '../core/i18n/text';
 import type { MenuItemDescriptor } from '@luxalgo/vela-ui/dropdown-menu';
 import { ContextMenu } from '@luxalgo/vela-ui/context-menu';
@@ -39,7 +40,16 @@ export interface ContextMenuCallbacks {
     setTimezone?: (zone: string) => void;
     /** Live widget context for contributed `context:*` actions. */
     getContext?: () => WidgetContext;
+    /** Add a price alert at the hovered price level. */
+    onAddPriceAlert?: (price: number) => void;
+    /** Enter canvas pick mode to place a price alert by clicking. */
+    onPickPriceAlert?: () => void;
 }
+
+const TEXT = {
+    addPriceAlert: msg('widget.context.addPriceAlert', 'Add price alert'),
+    pickPriceAlert: msg('widget.context.pickPriceAlert', 'Pick price alert on canvas'),
+};
 
 export class ChartContextMenu {
     private readonly menu: ContextMenu;
@@ -133,7 +143,18 @@ export class ChartContextMenu {
         const builtins = this.builtinItems(zone);
         // A contributed row takes its zone's look: one icon in an icon-free menu (the axis
         // menus, all checkmarks) would push every label right of an empty icon column.
-        return composeMenu(zone, builtins, this.contributed(zone, builtins.some((i) => i.icon)));
+        const rows = composeMenu(zone, builtins, this.contributed(zone, builtins.some((i) => i.icon)));
+        if ((zone === 'body' || zone === 'price-axis') && (this.cbs.onAddPriceAlert || this.cbs.onPickPriceAlert)) {
+            const alertRows: MenuItemDescriptor[] = [];
+            if (this.cbs.onAddPriceAlert && this.pointer.paneKind === 'price' && this.pointer.price != null && Number.isFinite(this.pointer.price)) {
+                alertRows.push({ id: 'add-price-alert', label: textOf(this.chart?.i18n, TEXT.addPriceAlert) });
+            }
+            if (this.cbs.onPickPriceAlert) {
+                alertRows.push({ id: 'pick-price-alert', label: textOf(this.chart?.i18n, TEXT.pickPriceAlert) });
+            }
+            if (alertRows.length > 0) return [...alertRows, ...rows];
+        }
+        return rows;
     }
 
     private builtinItems(zone: Zone): MenuItemDescriptor[] {
@@ -197,6 +218,12 @@ export class ChartContextMenu {
             if (chart.drawings.supported) for (const d of chart.drawings.all()) chart.drawings.remove(d.id);
         } else if (id === 'remove-indicators') {
             for (const handle of chart.indicators()) handle.remove();
+        } else if (id === 'add-price-alert') {
+            if (this.pointer.price != null && Number.isFinite(this.pointer.price)) {
+                this.cbs.onAddPriceAlert?.(this.pointer.price);
+            }
+        } else if (id === 'pick-price-alert') {
+            this.cbs.onPickPriceAlert?.();
         }
     }
 }

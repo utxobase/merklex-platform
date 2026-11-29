@@ -30,10 +30,22 @@ afterEach(() => {
 });
 
 describe('layout registry + presets', () => {
-    it('ships the decided v1 presets with canonical slot ids c1..cN', () => {
-        expect(layouts().map((l) => l.id)).toEqual(expect.arrayContaining(['1', '2h', '2v', '4', '8']));
+    it('ships the decided v1 presets and mixed row+column layouts with canonical slot ids c1..cN', () => {
+        expect(layouts().map((l) => l.id)).toEqual(
+            expect.arrayContaining(['1', '2h', '2v', '4', '8', '3l', '3r', '3t', '3b', '4l', '4t', '5t', '5l', '7l']),
+        );
         expect(layoutDefinition('4')!.cells.map((c) => c.id)).toEqual(['c1', 'c2', 'c3', 'c4']);
         expect(layoutDefinition('8')!.cells.map((c) => c.id)).toEqual(['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8']);
+        // Mixed row+column layouts map to null on uniform 4x4 grid so pickers show them with mini glyphs.
+        expect(layoutDefinition('3l')!.cells).toHaveLength(3);
+        expect(layoutDefinition('4l')!.cells).toHaveLength(4);
+        expect(layoutDefinition('4t')!.cells).toHaveLength(4);
+        expect(layoutDefinition('5t')!.cells).toHaveLength(5);
+        expect(layoutDefinition('7l')!.cells).toHaveLength(7);
+        expect(layoutShape(layoutDefinition('3l')!)).toBeNull();
+        expect(layoutShape(layoutDefinition('4l')!)).toBeNull();
+        expect(layoutShape(layoutDefinition('4t')!)).toBeNull();
+        expect(layoutShape(layoutDefinition('5t')!)).toBeNull();
         // Slot ids are SHARED across layouts — the pool restores by id on 4 → 2 → 4.
         expect(layoutDefinition('2h')!.cells.map((c) => c.id)).toEqual(['c1', 'c2']);
     });

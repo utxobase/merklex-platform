@@ -134,7 +134,30 @@ const injectStyles = defineStyles(
             @keyframes vela-menu-in {
                 from {
                     opacity: 0;
-                    transform: translateY(-3px);
+                    transform: translateY(-4px) scale(0.97);
+                }
+                to {
+                    opacity: 1;
+                    transform: translateY(0) scale(1);
+                }
+            }
+            [data-slot~='dropdown-menu-content'][data-closing] {
+                animation: vela-menu-out ${t.dur.fast} ease forwards;
+            }
+            @keyframes vela-menu-out {
+                from {
+                    opacity: 1;
+                    transform: scale(1);
+                }
+                to {
+                    opacity: 0;
+                    transform: scale(0.97);
+                }
+            }
+            @keyframes vela-menu-item-in {
+                from {
+                    opacity: 0;
+                    transform: translateY(-4px);
                 }
                 to {
                     opacity: 1;
@@ -150,6 +173,18 @@ const injectStyles = defineStyles(
                 cursor: pointer;
                 user-select: none;
                 white-space: nowrap;
+                transition:
+                    background ${t.dur.fast} ease,
+                    color ${t.dur.fast} ease,
+                    transform ${t.dur.fast} ${t.ease};
+
+                &:is([data-state='open'] > *) {
+                    animation: vela-menu-item-in ${t.dur.med} ${t.ease} both;
+                    animation-delay: calc(min(var(--_i, 0), 10) * ${t.dur.fast} * 0.14);
+                }
+                &:not([data-disabled]):active {
+                    transform: scale(0.98);
+                }
 
                 &[data-highlighted] {
                     background: ${t.hover};
@@ -601,6 +636,7 @@ class Surface {
         const badged = this.iconBadges && iconic;
         if (badged) this.list.dataset.badges = '1';
         else delete this.list.dataset.badges;
+        let itemIdx = 0;
         for (const item of this.items) {
             if (item.separatorBefore) {
                 const sep = doc.createElement('li');
@@ -614,6 +650,7 @@ class Surface {
             li.className = 'vela-menu-item';
             li.dataset.slot = dropdownMenuDef.slot('item');
             li.dataset.veiId = item.id;
+            li.style.setProperty('--_i', String(itemIdx++));
             if (item.title) li.title = item.title;
             if (item.toggle) {
                 // Switch row: the pill carries the state.

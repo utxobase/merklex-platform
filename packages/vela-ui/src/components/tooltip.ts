@@ -84,17 +84,17 @@ const injectStyles = defineStyles(
                     pointer-events: auto;
                 }
                 &[data-state='open'] {
-                    animation: vela-tooltip-in ${t.dur.fast} ease;
+                    animation: vela-tooltip-in ${t.dur.fast} ${t.ease};
                 }
             }
             @keyframes vela-tooltip-in {
                 from {
                     opacity: 0;
-                    transform: scale(0.97);
+                    transform: scale(0.95) translateY(2px);
                 }
                 to {
                     opacity: 1;
-                    transform: scale(1);
+                    transform: scale(1) translateY(0);
                 }
             }
         }

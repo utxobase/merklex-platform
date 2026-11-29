@@ -302,4 +302,86 @@ describe('WorkspaceReplay', () => {
         replay.pause();
         expect(a.chart.replay.state.playing).toBe(false);
     });
+
+    it('pause and play keep working in a single-chart workspace across timeframe switches (during and after load)', async () => {
+        let gate: Promise<void> | null = null;
+        class GatedFeed extends Feed {
+            override async load(cfg: MarketConfig): Promise<OHLCV[]> {
+                if (gate) await gate;
+                return super.load(cfg);
+            }
+        }
+        const renderer = new Renderer();
+        const chart = new Vela({} as HTMLElement, { symbol: 'AAA', timeframe: '60', bars: BASE_BARS, live: true, volume: false }, { renderer, dataFeed: new GatedFeed() });
+        charts.push(chart);
+        const { replay } = workspace([{ id: 'c1', chart, renderer }]);
+        await chart.ready();
+
+        await replay.start({ from: T0 + 10 * DAY });
+        replay.play(1000);
+        expect(replay.state.playing).toBe(true);
+        expect(chart.replay.state.playing).toBe(true);
+
+        // Switch 1: playing -> switch timeframe -> Pause while bars are still loading
+        let release!: () => void;
+        gate = new Promise<void>((r) => (release = r));
+        const sw1 = chart.setMarket({ timeframe: '15' });
+        replay.pause();
+        expect(replay.state.playing).toBe(false);
+        expect(chart.replay.state.playing).toBe(false);
+        release();
+        gate = null;
+        await sw1;
+        await flush();
+        expect(replay.state.playing).toBe(false);
+        expect(chart.replay.state.playing).toBe(false);
+
+        // Resume on the new timeframe, then pause
+        replay.play(1000);
+        expect(replay.state.playing).toBe(true);
+        expect(chart.replay.state.playing).toBe(true);
+        replay.pause();
+        expect(replay.state.playing).toBe(false);
+        expect(chart.replay.state.playing).toBe(false);
+
+        // Switch 2: paused -> switch timeframe -> Play while still loading -> then Pause after landing
+        gate = new Promise<void>((r) => (release = r));
+        const sw2 = chart.setMarket({ timeframe: '60' });
+        replay.play(500);
+        expect(replay.state.playing).toBe(true);
+        expect(chart.replay.state.playing).toBe(true);
+        release();
+        gate = null;
+        await sw2;
+        await flush();
+        expect(replay.state.playing).toBe(true);
+        expect(chart.replay.state.playing).toBe(true);
+        replay.pause();
+        expect(replay.state.playing).toBe(false);
+        expect(chart.replay.state.playing).toBe(false);
+    });
+
+    it('ends workspace replay cleanly if a carried timeframe switch finds no bars after cursor', async () => {
+        class TruncatedDailyFeed extends Feed {
+            override async load(cfg: MarketConfig): Promise<OHLCV[]> {
+                const bars = await super.load(cfg);
+                // Daily stops one day earlier so the carried 15m cursor has no daily bar after it
+                return cfg.timeframe === 'D' ? bars.slice(0, -2) : bars;
+            }
+        }
+        const renderer = new Renderer();
+        const aChart = new Vela({} as HTMLElement, { symbol: 'AAA', timeframe: '15', bars: BASE_BARS, live: true, volume: false }, { renderer, dataFeed: new TruncatedDailyFeed() });
+        charts.push(aChart);
+        const { replay } = workspace([{ id: 'a', chart: aChart, renderer }]);
+        await aChart.ready();
+        const last15 = series('AAA', '15');
+        await replay.start({ from: last15[last15.length - 4]!.time });
+        expect(replay.state.active).toBe(true);
+
+        await aChart.setMarket({ timeframe: 'D' });
+        await flush();
+
+        expect(aChart.replay.state.active).toBe(false);
+        expect(replay.state.active).toBe(false);
+    });
 });

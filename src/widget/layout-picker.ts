@@ -20,8 +20,9 @@ import { t } from '@luxalgo/vela-ui/t';
 
 const TEXT = {
     layout: msg('widget.layoutPicker.layout', 'Layout'),
+    mixed: msg('widget.layoutPicker.mixed', 'Mixed'),
     sync: msg('widget.layoutPicker.sync', 'Sync'),
-    gridHint: msg('widget.layoutPicker.gridHint', 'Click a square to apply that columns × rows layout.'),
+    gridHint: msg('widget.layoutPicker.gridHint', 'Click a square for uniform columns × rows, or pick a mixed layout below.'),
     gridSize: msg('widget.layoutPicker.gridSize', '{cols} × {rows}'),
 };
 
@@ -35,7 +36,7 @@ const CSS = css`@layer vela.chrome {
     background: ${t.surface};
     color: ${t.fg};
     border: 1px solid ${t.border.strong};
-    border-radius: 8px;
+    border-radius: ${t.radius.lg};
     box-shadow: ${t.shadow};
     padding: 10px 12px 10px;
     font-size: 13px;
@@ -43,9 +44,16 @@ const CSS = css`@layer vela.chrome {
     transform-origin: top;
     animation: vela-lp-in ${t.dur.fast} ${t.ease};
 }
+.vela-lp[data-closing] {
+    animation: vela-lp-out ${t.dur.fast} ease forwards;
+}
 @keyframes vela-lp-in {
-    from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+    from { opacity: 0; transform: translateY(-4px) scale(0.97); }
     to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes vela-lp-out {
+    from { opacity: 1; transform: scale(1); }
+    to { opacity: 0; transform: scale(0.97); }
 }
 .vela-lp-cols { display: flex; align-items: stretch; gap: 14px; }
 .vela-lp-heading {
@@ -78,7 +86,7 @@ const CSS = css`@layer vela.chrome {
 .vela-lp-badge:hover { color: ${t.fg.bright}; border-color: ${t.fg.muted}; }
 .vela-lp-tip { display: flex; flex-direction: column; gap: 4px; max-width: 230px; white-space: normal; }
 .vela-lp-vsep { width: 1px; flex: none; align-self: stretch; background: ${t.border.faint}; }
-.vela-lp-layout { width: 132px; display: flex; flex-direction: column; align-items: center; }
+.vela-lp-layout { min-width: 176px; display: flex; flex-direction: column; align-items: center; }
 .vela-lp-layout > .vela-lp-heading,
 .vela-lp-layout > .vela-lp-presets { align-self: stretch; }
 .vela-lp-grid { display: grid; grid-template-columns: repeat(4, 24px); grid-auto-rows: 24px; gap: 4px; }
@@ -89,22 +97,58 @@ const CSS = css`@layer vela.chrome {
     background: ${t.hover};
     border: 1px solid ${t.border.faint};
     cursor: pointer;
-    transition: background ${t.dur.fast} ${t.ease}, border-color ${t.dur.fast} ${t.ease};
+    transition: background ${t.dur.fast} ${t.ease}, border-color ${t.dur.fast} ${t.ease}, transform ${t.dur.fast} ${t.ease};
 }
 .vela-lp-sq:hover { background: ${t.hover.strong}; border-color: ${t.border.strong}; }
+.vela-lp-sq:active { transform: scale(0.92); }
 /* Selected/previewed squares — the shared monochrome selection chip. */
 .vela-lp-sq[data-on='1'] {
     background: ${t.selected.bg};
     border-color: ${t.selected.bg};
 }
-.vela-lp-presets { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
-.vela-lp-preset { all: unset; box-sizing: border-box; padding: 5px 8px; border-radius: ${t.radius.sm}; cursor: pointer; color: ${t.fg.muted}; font-size: 12px; white-space: nowrap; transition: transform ${t.dur.fast} ${t.ease}; }
-.vela-lp-preset:hover { background: ${t.hover}; }
-.vela-lp-preset:active { transform: scale(0.98); }
+.vela-lp-presets-hdr {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid ${t.border.faint};
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.9px;
+    text-transform: uppercase;
+    color: ${t.fg.faint};
+    align-self: stretch;
+}
+.vela-lp-presets { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+.vela-lp-preset {
+    all: unset;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px;
+    border-radius: ${t.radius.md};
+    cursor: pointer;
+    color: ${t.fg.muted};
+    font-size: 12px;
+    white-space: nowrap;
+    transition: background ${t.dur.fast} ${t.ease}, color ${t.dur.fast} ${t.ease}, transform ${t.dur.fast} ${t.ease};
+}
+.vela-lp-preset-glyph {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: inherit;
+}
+.vela-lp-preset-glyph svg { width: 100%; height: 100%; display: block; }
+.vela-lp-preset:hover { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-lp-preset:active { transform: scale(0.97); }
 .vela-lp-preset[data-checked='1'] { background: ${t.hover.strong}; color: ${t.fg.bright}; }
 .vela-lp-sync { display: flex; flex-direction: column; gap: 4px; min-width: 118px; }
-.vela-lp-sync-row { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 14px; padding: 6px 8px; border-radius: 5px; cursor: pointer; }
+.vela-lp-sync-row { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 14px; padding: 6px 8px; border-radius: ${t.radius.sm}; cursor: pointer; transition: background ${t.dur.fast} ${t.ease}, transform ${t.dur.fast} ${t.ease}; }
 .vela-lp-sync-row:hover { background: ${t.hover}; }
+.vela-lp-sync-row:active { transform: scale(0.98); }
 .vela-lp-sync-row .vela-lp-label { flex: 1 1 auto; }
 /* Toggle pill — same control language as the menu's switch rows, monochrome ON state. */
 .vela-lp-switch {
@@ -182,7 +226,7 @@ export interface LayoutPickerOptions {
     /** Current layout's canvas shape (null = a preset the canvas cannot express). */
     shape: () => LayoutPickerShape | null;
     /** Registered layouts NOT expressible on the canvas — rendered as labeled rows. */
-    presets: () => Array<{ id: string; label: string; checked: boolean }>;
+    presets: () => Array<{ id: string; label: string; checked: boolean; glyph?: string }>;
     onSelectGrid: (rows: number, cols: number) => void;
     onSelectPreset: (id: string) => void;
     /** SYNC switch rows (re-read on every open and after every toggle). */
@@ -201,6 +245,7 @@ export class LayoutPicker {
     private readonly panel: HTMLElement;
     private readonly squares: HTMLButtonElement[] = []; // row-major, 16 entries
     private readonly infoTip: Tooltip;
+    private readonly presetsHdrEl: HTMLElement;
     private readonly presetsEl: HTMLElement;
     private readonly syncEl: HTMLElement;
     /** Fixed text re-read in the current language on every open. */
@@ -261,6 +306,13 @@ export class LayoutPicker {
         const { el: grid, squares } = layoutGridCanvas(doc, opts.i18n);
         this.squares.push(...squares);
         layoutCol.appendChild(grid);
+
+        this.presetsHdrEl = doc.createElement('div');
+        this.presetsHdrEl.className = 'vela-lp-presets-hdr';
+        this.presetsHdrEl.textContent = textOf(opts.i18n, TEXT.mixed);
+        this.fixedText.push({ el: this.presetsHdrEl, text: TEXT.mixed });
+        this.presetsHdrEl.style.display = 'none';
+        layoutCol.appendChild(this.presetsHdrEl);
 
         this.presetsEl = doc.createElement('div');
         this.presetsEl.className = 'vela-lp-presets';
@@ -405,11 +457,22 @@ export class LayoutPicker {
         const doc = this.doc;
         this.presetsEl.replaceChildren();
         const presets = this.opts.presets();
-        this.presetsEl.style.display = presets.length > 0 ? '' : 'none';
+        const hasPresets = presets.length > 0;
+        this.presetsHdrEl.style.display = hasPresets ? '' : 'none';
+        this.presetsEl.style.display = hasPresets ? '' : 'none';
         for (const p of presets) {
             const b = doc.createElement('button');
             b.className = 'vela-lp-preset';
-            b.textContent = p.label;
+            b.dataset.presetId = p.id;
+            if (p.glyph) {
+                const iconWrap = doc.createElement('span');
+                iconWrap.className = 'vela-lp-preset-glyph';
+                iconWrap.innerHTML = p.glyph;
+                b.appendChild(iconWrap);
+            }
+            const lbl = doc.createElement('span');
+            lbl.textContent = p.label;
+            b.appendChild(lbl);
             if (p.checked) b.dataset.checked = '1';
             b.addEventListener('click', () => {
                 this.close();

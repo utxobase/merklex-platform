@@ -103,7 +103,7 @@ export interface VelaTheme {
     ui?: ThemeSettings;
 }
 
-export type ThemeName = 'dark' | 'light';
+export type ThemeName = 'dark' | 'light' | 'black';
 
 /** A built-in theme's name, or the id of one added with `registerTheme`. */
 export type ThemeId = ThemeName | (string & {});
@@ -312,15 +312,15 @@ export interface IntroAnimation {
 
 // Built-in ease time-constants (ms) — what `true` means for each `animations` entry.
 /** Wheel-zoom glide. */
-export const ZOOM_EASE_DEFAULT_MS = 70;
+export const ZOOM_EASE_DEFAULT_MS = 95;
 /** Inertial-pan velocity decay — short/snappy (the drift is ≈ v₀·τ), not a long coast. */
-export const PAN_INERTIA_DEFAULT_MS = 110;
+export const PAN_INERTIA_DEFAULT_MS = 160;
 /** Scroll-to-latest / `panBy` glide toward its target offset. */
-export const SCROLL_EASE_DEFAULT_MS = 130;
+export const SCROLL_EASE_DEFAULT_MS = 180;
 /** Autoscale glide during a zoom/fling. */
-export const AUTOSCALE_EASE_DEFAULT_MS = 80;
+export const AUTOSCALE_EASE_DEFAULT_MS = 120;
 /** Time-constant (ms) of the live-bar glide when `animations.liveBar` is `true`. */
-export const LIVE_BAR_EASE_DEFAULT_MS = 90;
+export const LIVE_BAR_EASE_DEFAULT_MS = 110;
 /** Whole-sweep duration of the first-paint reveal. */
 export const INTRO_DURATION_DEFAULT_MS = 650;
 /** Upper bound (ms) for any ease time-constant — past this the chart visibly lags its input. */

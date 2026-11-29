@@ -49,9 +49,10 @@ const TEXT = {
 const STYLE_ID = 'vela-cell-controls';
 const CSS = css`@layer vela.chrome {
 
-.vela-cc-btn{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:none;border-radius:${t.radius.sm};background:transparent;line-height:0;font-size:12px;color:${t.fg.muted};cursor:pointer;}
+.vela-cc-btn{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:none;border-radius:${t.radius.md};background:transparent;line-height:0;font-size:12px;color:${t.fg.muted};cursor:pointer;transition:background ${t.dur.fast} ${t.ease},color ${t.dur.fast} ${t.ease},transform ${t.dur.fast} ${t.ease};}
 .vela-cc-btn svg{display:block;}
 .vela-cc-btn:hover{background:${t.active};color:${t.fg.bright};}
+.vela-cc-btn:active{transform:scale(0.92);}
 .vela-cc-on,.vela-cc-on:hover{background:${t.selected.bg};color:${t.selected.fg};}
 .vela-cc-grip{cursor:grab;touch-action:none;}
 .vela-cc-grip:active{cursor:grabbing;}

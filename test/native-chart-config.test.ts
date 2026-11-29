@@ -72,7 +72,7 @@ describe('mergeConfig — validating reducer (item 15)', () => {
 
     it('trades: applies valid fields, drops malformed ones', () => {
         const base = baseConfig();
-        expect(base.trades).toEqual({ visible: true, labels: true, qty: true, longColor: '#2962ff', shortColor: '#f23645', exitColor: '#d500f9' });
+        expect(base.trades).toEqual({ visible: true, labels: true, qty: true, longColor: '#ea580c', shortColor: '#f23645', exitColor: '#d500f9' });
         const out = mergeConfig(base, { trades: { qty: false, exitColor: '#111111', visible: 'yes', longColor: 7 } });
         expect(out.trades.qty).toBe(false);
         expect(out.trades.exitColor).toBe('#111111');
@@ -528,5 +528,88 @@ describe('NativeRenderer settings feature (item 15)', () => {
         expect(r.readFeature('settings')).toBe(false);
         r.applyFeature('settings', true);
         expect(r.readFeature('settings')).toBe(true);
+    });
+});
+
+describe('ChartConfig.canvas customizations', () => {
+    it('emits defaults and validates/clamps canvas patches cleanly', () => {
+        const base = baseConfig();
+        expect(base.canvas).toEqual({
+            backgroundType: 'solid',
+            backgroundSecondary: '#0b0d11',
+            gridVertStyle: 'solid',
+            gridHorzStyle: 'solid',
+            gridOpacity: 1,
+            gridWidth: 1,
+        });
+        const merged = mergeConfig(base, {
+            canvas: {
+                backgroundType: 'gradient',
+                backgroundSecondary: '#101420',
+                gridVertStyle: 'dashed',
+                gridHorzStyle: 'dotted',
+                gridOpacity: 0.01,
+                gridWidth: 8,
+            },
+        });
+        expect(merged.canvas).toEqual({
+            backgroundType: 'gradient',
+            backgroundSecondary: '#101420',
+            gridVertStyle: 'dashed',
+            gridHorzStyle: 'dotted',
+            gridOpacity: 0.05,
+            gridWidth: 3,
+        });
+        const dropped = mergeConfig(base, {
+            canvas: {
+                backgroundType: 'radial',
+                backgroundSecondary: 42,
+                gridVertStyle: 'wavy',
+                gridHorzStyle: null,
+                gridOpacity: 'half',
+                gridWidth: 'thick',
+            },
+        });
+        expect(dropped.canvas).toEqual(base.canvas);
+    });
+
+    it('re-bases inherited gradient secondary color when switching background luminance', () => {
+        const r = new NativeRenderer();
+        r.applyConfig({ canvas: { backgroundType: 'gradient' }, layout: { background: '#ffffff' } });
+        expect(r.getConfig().canvas.backgroundSecondary).toBe('#eef2f7');
+        r.applyConfig({ layout: { background: '#151619' } });
+        expect(r.getConfig().canvas.backgroundSecondary).toBe('#0b0d11');
+    });
+
+    it('round-trips custom canvas settings via applyConfig/getConfig and resets via factoryResetConfig', () => {
+        const r = new NativeRenderer();
+        const factory = r.getConfig();
+        r.applyConfig({
+            layout: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' },
+            crosshair: { opacity: 0.8, labelBackground: '#223344' },
+            canvas: {
+                backgroundType: 'gradient',
+                backgroundSecondary: '#09101a',
+                gridVertStyle: 'dotted',
+                gridHorzStyle: 'dashed',
+                gridOpacity: 0.35,
+                gridWidth: 2,
+            },
+        });
+        const custom = r.getConfig();
+        expect(custom.layout.fontFamily).toBe('ui-monospace, SFMono-Regular, Menlo, monospace');
+        expect(custom.crosshair.opacity).toBe(0.8);
+        expect(custom.crosshair.labelBackground).toBe('#223344');
+        expect(custom.canvas).toEqual({
+            backgroundType: 'gradient',
+            backgroundSecondary: '#09101a',
+            gridVertStyle: 'dotted',
+            gridHorzStyle: 'dashed',
+            gridOpacity: 0.35,
+            gridWidth: 2,
+        });
+        r.applyConfig(factoryResetConfig(factory));
+        expect(r.getConfig().canvas).toEqual(factory.canvas);
+        expect(r.getConfig().layout.fontFamily).toBe(factory.layout.fontFamily);
     });
 });

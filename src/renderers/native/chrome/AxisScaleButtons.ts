@@ -62,8 +62,9 @@ function ensureStyles(): void {
     st.id = STYLE_ID;
     st.textContent = css`@layer vela.chrome {
 
-.vela-axis-btn{display:inline-flex;align-items:center;justify-content:center;padding:0;border:none;border-radius:${t.radius.sm};background:transparent;cursor:pointer;font:600 10px/1 -apple-system,Segoe UI,sans-serif;color:${t.fg.muted};}
+.vela-axis-btn{display:inline-flex;align-items:center;justify-content:center;padding:0;border:none;border-radius:${t.radius.md};background:transparent;cursor:pointer;font:600 10px/1 -apple-system,Segoe UI,sans-serif;color:${t.fg.muted};transition:background ${t.dur.fast} ${t.ease},color ${t.dur.fast} ${t.ease},transform ${t.dur.fast} ${t.ease};}
 .vela-axis-btn:hover{background:${t.active};color:${t.fg.bright};}
+.vela-axis-btn:active{transform:scale(0.92);}
 .vela-axis-on,.vela-axis-on:hover{background:${t.selected.bg};color:${t.selected.fg};}
 
 }`;
@@ -145,7 +146,7 @@ export class AxisScaleButtons {
     /** Reveal over the master scale column of the pane under the cursor (mouse only —
      *  touch has no hover, and a drag-rescale on the axis must not sprout buttons). */
     private readonly onPlotMove = (e: PointerEvent): void => {
-        if (e.pointerType !== 'mouse') return;
+        if (e.pointerType !== 'mouse' || (e.buttons ?? 0) !== 0) return;
         const rect = this.plot.getBoundingClientRect();
         const x = e.clientX - rect.left;
         const gutterLeft = rect.width - this.deps.rightAxis();

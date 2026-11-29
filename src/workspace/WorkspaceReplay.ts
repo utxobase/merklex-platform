@@ -62,6 +62,8 @@ export class WorkspaceReplay {
     private timer: ReturnType<typeof setTimeout> | null = null;
     /** Cells whose replay a symbol switch ended — restarted at the shared time once their bars land. */
     private readonly rejoining = new Set<string>();
+    /** Cells whose latest load already emitted `market:changed` (distinguishes failed carry end from symbol-switch end). */
+    private readonly settledMarket = new Set<string>();
     private readonly cellSubs = new Map<string, () => void>();
     private readonly offHost: () => void;
     /** Inside a group step: chart events are the controller's own doing. */
@@ -148,7 +150,8 @@ export class WorkspaceReplay {
     }
 
     pause(): this {
-        if (!this.playing) return this;
+        const anyPlaying = this.playing || this.host.cells().some((c) => c.chart.replay.state.playing);
+        if (!anyPlaying) return this;
         this.playing = false;
         this.syncPlayback();
         this.bus.emit('replay:pause', undefined);
@@ -164,9 +167,10 @@ export class WorkspaceReplay {
     /** `active`/`playing`/`intervalMs` for the whole workspace; the cursor fields read the ACTIVE cell's chart. */
     get state(): ReplayState {
         const s = this.session ? this.activeChart()?.replay.state : undefined;
+        const solo = this.solo();
         return {
             active: this.session !== null,
-            playing: this.playing,
+            playing: this.session ? (solo ? (s?.playing ?? this.playing) : this.playing) : false,
             cursorTime: s?.cursorTime ?? null,
             remaining: s?.remaining ?? 0,
             nextTime: s?.nextTime ?? null,
@@ -308,28 +312,55 @@ export class WorkspaceReplay {
         const { id, chart } = cell;
         const isActive = (): boolean => (this.host.activeId() ?? this.host.cells()[0]?.id) === id;
         const offs = [
+            chart.on('load:start', () => {
+                this.settledMarket.delete(id);
+            }),
             chart.on('replay:end', ({ reason }) => {
                 if (!this.session || this.stopping) return;
-                if (reason === 'market') this.rejoining.add(id);
-                else if (this.stepping) this.finishedDuringStep ||= reason === 'finished';
+                if (reason === 'market') {
+                    if (this.settledMarket.delete(id)) {
+                        if (chart === this.solo()) this.finish('market');
+                    } else {
+                        this.rejoining.add(id);
+                    }
+                } else if (this.stepping) this.finishedDuringStep ||= reason === 'finished';
                 else this.finish(reason);
             }),
             chart.on('market:changed', () => {
-                if (!this.rejoining.delete(id) || !this.session) return;
-                void this.startCell(cell, this.session.clock).then(() => this.syncPlayback());
+                this.settledMarket.add(id);
+                if (!this.session) return;
+                if (this.rejoining.delete(id)) {
+                    void this.startCell(cell, this.session.clock).then(() => this.syncPlayback());
+                } else if (chart === this.solo() && !chart.replay.state.active) {
+                    this.finish('market');
+                }
             }),
-          chart.on('replay:step', (e) => {
-    if (!this.session || this.stepping) return;
+            chart.on('replay:start', (e) => {
+                if (!this.session || this.stepping) return;
+                if (this.solo() === chart) {
+                    this.session.clock = barClose(e.cursorTime, chart.market.timeframe);
+                }
+                if (isActive()) this.bus.emit('replay:start', e);
+            }),
+            chart.on('replay:step', (e) => {
+                if (!this.session || this.stepping) return;
 
-    // Keep the workspace clock synchronized with single-chart replay.
-    if (this.solo() === chart) {
-        this.session.clock = barClose(e.cursorTime, chart.market.timeframe);
-    }
+                // Keep the workspace clock synchronized with single-chart replay.
+                if (this.solo() === chart) {
+                    this.session.clock = barClose(e.cursorTime, chart.market.timeframe);
+                }
 
-    if (isActive()) this.bus.emit('replay:step', e);
-}),
+                if (isActive()) this.bus.emit('replay:step', e);
+            }),
             chart.on('replay:tick', (e) => {
                 if (this.session && isActive()) this.bus.emit('replay:tick', e);
+            }),
+            chart.on('replay:play', (e) => {
+                if (!this.session || this.muted > 0 || chart !== this.solo()) return;
+                const changed = !this.playing || this.intervalMs !== e.intervalMs;
+                this.playing = true;
+                this.intervalMs = e.intervalMs;
+                if (changed) this.bus.emit('replay:play', e);
             }),
             // A single chart runs its own timer: a pause it takes on its own (a seek) is the session's.
             chart.on('replay:pause', () => {
@@ -363,6 +394,7 @@ export class WorkspaceReplay {
         this.cellSubs.get(id)?.();
         this.cellSubs.delete(id);
         this.rejoining.delete(id);
+        this.settledMarket.delete(id);
         this.syncPlayback();
     }
 }

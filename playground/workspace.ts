@@ -11,11 +11,26 @@ import { VelaWorkspace } from "../src/workspace";
 import { BinanceProvider } from "../src/data/providers/binance";
 import { CoinbaseProvider } from "../src/data/providers/coinbase";
 import { HyperliquidProvider } from "../src/data/providers/hyperliquid";
-import { PineScriptEngine } from "../src/core/engine/pine-engine";
+import { PineWorkerEngine } from '@luxalgo/vela-pinets';
 import { COMMUNITY_INDICATORS } from "../src/core/engine/community-scripts";
 import { DemoEngine } from "./demo-engine";
 import { playgroundStorage } from "./persistence";
 import { addSampleMarks } from "./marks";
+import { registerWatchlistPanel } from "../src/widget/watchlist";
+import { registerPineEditorPanel } from "../src/widget/pine-editor-panel";
+import { registerNewsPanel } from "../src/widget/news";
+import { registerEventsPanel } from "../src/widget/events";
+import { registerHyperliquidPanel } from "../src/widget/hyperliquid";
+import { registerCoinglassPanel } from "../src/widget/coinglass";
+
+// Register the right-side panels BEFORE constructing the workspace — the contribution
+// rule. Opening one closes the others (dock exclusivity).
+registerWatchlistPanel();
+registerPineEditorPanel();
+registerNewsPanel();
+registerEventsPanel();
+registerHyperliquidPanel();
+registerCoinglassPanel();
 
 const ws = new VelaWorkspace("#workspace", {
   layout: "4",
@@ -37,7 +52,7 @@ const ws = new VelaWorkspace("#workspace", {
     hyperliquid: () => new HyperliquidProvider(),
   },
   engines: {
-    pine: () => new PineScriptEngine(),
+    pine: () => new PineWorkerEngine(),
     demo: () => new DemoEngine(),
   },
   defaultLanguage: "pine",
@@ -51,9 +66,12 @@ const ws = new VelaWorkspace("#workspace", {
   persist: true, // key 'vela-workspace' → 'vela-play:vela-workspace' in devtools
   storage: playgroundStorage(),
   settings: { hidden: ["advanced"] },
+  sidebar: true, // the right-edge toolbar: watchlist + pine editor + panel toggles
+  pineEditor: false, // the old bottom-bar Pine Editor button — replaced by the side panel
+  animations: { zoom: true, pan: true, liveBar: true },
 
   // ── The rest of the CHART options (every cell's DEFAULT), at their defaults ───────
-  // bars: 500,                      // history depth per cell
+  bars: 5000,                       // initial history depth per cell (~7 months @ 1h; older bars lazy-load on scroll)
   // data: myBars,                   // offline OHLCV[] for every cell — a `cells` entry can override
   // visibleRange: '3M',             // initial window per cell: '1D'…'5Y', 'YTD', 'ALL' or {from,to} ms
   // priceStyle: 'candles',          // default style of every cell — a `cells` entry can override

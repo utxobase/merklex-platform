@@ -295,4 +295,30 @@ export class RendererControl {
         this.renderer.setWallClock?.(clock);
         return this;
     }
+
+    setPriceAlerts(alerts: readonly import('./ports/IChartRenderer').PriceAlertView[]): this {
+        this.renderer.setPriceAlerts?.(alerts);
+        return this;
+    }
+
+    setPriceAlertPicking(picking: boolean): this {
+        this.renderer.setPriceAlertPicking?.(picking);
+        return this;
+    }
+
+    onPriceAlertAdd(cb: (price: number) => void): () => void {
+        return this.renderer.onPriceAlertAdd?.(cb) ?? (() => undefined);
+    }
+
+    onPriceAlertMove(cb: (id: string, price: number) => void): () => void {
+        return this.renderer.onPriceAlertMove?.(cb) ?? (() => undefined);
+    }
+
+    onPriceAlertDelete(cb: (id: string) => void): () => void {
+        return this.renderer.onPriceAlertDelete?.(cb) ?? (() => undefined);
+    }
+
+    onPriceAlertSoundToggle(cb: (id: string, sound: boolean) => void): () => void {
+        return this.renderer.onPriceAlertSoundToggle?.(cb) ?? (() => undefined);
+    }
 }

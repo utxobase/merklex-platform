@@ -4,11 +4,18 @@ import { PRICE_STYLE_UNAVAILABLE, priceStyleMessage } from '../chart-types/label
 import { textOf } from '../core/i18n/text';
 import { msg } from '../core/i18n/message';
 import type { MessageArgs, MessageLike, Translator } from '../core/i18n/types';
+import type { ThemeId } from '../core/options';
+import { registeredThemes } from '../core/theme';
 import { DropdownMenu, type MenuItemDescriptor } from '@luxalgo/vela-ui/dropdown-menu';
+import { Popover } from '@luxalgo/vela-ui/popover';
+import { createButton } from '@luxalgo/vela-ui/button';
 import { Tooltip } from '@luxalgo/vela-ui/tooltip';
 import { LayoutPicker, type LayoutPickerShape } from './layout-picker';
+import { registerLoginIcons, type LoginAccount } from './login-panel';
 import { iconEl, iconMarkup, registerIcon, svg16 } from '@luxalgo/vela-ui/icons';
 import { injectChromeStyles } from '../ui/chromeStyles';
+
+registerIcon('save', '<svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 2.5h8l2.5 2.5v8.5H3z"/><path d="M5 2.5v3h5v-3M5 13.5v-4h6v4"/></svg>');
 import { chartType } from '../chart-types/registry';
 import { topbarActionOverride, widgetActions, type SidePanelButton, type WidgetContext } from './contributions';
 import { resolveTopbarComposition, topbarHas, TOPBAR_BUILTIN_IDS, type ResolvedTopbarComposition, type TopbarComposition } from './topbar-composition';
@@ -34,21 +41,27 @@ const CSS = css`@layer vela.chrome {
     font-size: ${t.fontSize.md};
     flex: none;
 }
-.vela-widget-symbol, .vela-widget-tf, .vela-widget-style, .vela-widget-indicators, .vela-widget-replay, .vela-widget-action-left {
+.vela-widget-symbol, .vela-widget-tf, .vela-widget-style, .vela-widget-indicators, .vela-widget-replay, .vela-widget-login, .vela-widget-action-left {
     all: unset;
     box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 30px;
-    padding: 0 9px;
-    border-radius: ${t.radius.sm};
+    height: 32px;
+    padding: 0 10px;
+    border-radius: ${t.radius.md};
     cursor: pointer;
     color: ${t.fg.muted};
     font-size: 13px;
     font-weight: 550;
     white-space: nowrap;
+    transition:
+        background ${t.dur.fast} ${t.ease},
+        color ${t.dur.fast} ${t.ease},
+        transform ${t.dur.fast} ${t.ease};
 }
+.vela-widget-topbar .vela-icon { color: inherit; display: inline-flex; align-items: center; justify-content: center; flex: none; font-size: 20px; width: 20px; height: 20px; }
+.vela-widget-topbar .vela-icon svg { width: 100%; height: 100%; display: block; }
 .vela-widget-symbol {
     color: ${t.fg.bright};
     font-size: 15px;
@@ -57,10 +70,12 @@ const CSS = css`@layer vela.chrome {
     padding: 0 10px;
     gap: 7px;
 }
-.vela-widget-tf, .vela-widget-style, .vela-widget-indicators, .vela-widget-replay, .vela-widget-action-left {
+.vela-widget-tf, .vela-widget-style, .vela-widget-indicators, .vela-widget-replay, .vela-widget-login, .vela-widget-action-left {
     color: ${t.fg.bright};
 }
-.vela-widget-symbol:hover, .vela-widget-tf:hover, .vela-widget-style:hover, .vela-widget-indicators:hover, .vela-widget-replay:hover, .vela-widget-action-left:hover { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-widget-symbol:hover, .vela-widget-tf:hover, .vela-widget-style:hover, .vela-widget-indicators:hover, .vela-widget-replay:hover, .vela-widget-login:hover, .vela-widget-action-left:hover { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-widget-symbol:active, .vela-widget-tf:active, .vela-widget-style:active, .vela-widget-indicators:active, .vela-widget-replay:active, .vela-widget-login:active, .vela-widget-action-left:active { transform: scale(0.95); }
+.vela-widget-login[data-signed-in='1'] { background: ${t.hover}; color: ${t.accent}; }
 .vela-widget-replay[data-active='1'] { background: ${t.hover.strong}; color: ${t.accent}; }
 /* Timeframe cluster: duration-sorted favorite chips, highlight in place, caret
    opening the full dropdown. With no favorites the caret is the merged trigger
@@ -76,12 +91,17 @@ const CSS = css`@layer vela.chrome {
     align-items: center;
     justify-content: center;
     width: 18px;
-    height: 30px;
-    border-radius: ${t.radius.sm};
+    height: 32px;
+    border-radius: ${t.radius.md};
     cursor: pointer;
     color: ${t.fg.muted};
+    transition:
+        background ${t.dur.fast} ${t.ease},
+        color ${t.dur.fast} ${t.ease},
+        transform ${t.dur.fast} ${t.ease};
 }
 .vela-widget-tf-caret:hover { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-widget-tf-caret:active { transform: scale(0.95); }
 /* The merged trigger is a plain button (hover feedback only) — the highlight
    background marks the CURRENT chip among favorites, and a lone trigger with a
    permanent highlight would read as stuck-pressed. */
@@ -94,8 +114,35 @@ const CSS = css`@layer vela.chrome {
     font-weight: 550;
     white-space: nowrap;
 }
-.vela-widget-topbar .vela-widget-tf-caret .vela-icon { font-size: 14px; width: 14px; height: 14px; }
-.vela-widget-topbar .vela-icon { color: inherit; font-size: 16px; width: 16px; height: 16px; }
+.vela-widget-topbar .vela-widget-tf-caret .vela-icon { font-size: 15px; width: 15px; height: 15px; }
+.vela-widget-style-group { display: inline-flex; align-items: center; gap: 2px; }
+.vela-widget-style-chips { display: inline-flex; align-items: center; gap: 2px; }
+.vela-widget-style-chips:empty { display: none; }
+.vela-widget-style-chip {
+    all: unset;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 30px;
+    height: 32px;
+    padding: 0 7px;
+    border-radius: ${t.radius.md};
+    cursor: pointer;
+    color: ${t.fg.bright};
+    font-size: 12.5px;
+    font-weight: 550;
+    white-space: nowrap;
+    transition:
+        background ${t.dur.fast} ${t.ease},
+        color ${t.dur.fast} ${t.ease},
+        transform ${t.dur.fast} ${t.ease};
+}
+.vela-widget-style-chip:hover { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-widget-style-chip:active { transform: scale(0.95); }
+.vela-widget-style-chip[data-current='1'] { background: ${t.hover.strong}; color: ${t.fg.bright}; }
+.vela-widget-style[data-chips='1'] { width: 18px; padding: 0; color: ${t.fg.muted}; justify-content: center; }
+.vela-widget-style[data-chips='1'] .vela-icon { font-size: 15px; width: 15px; height: 15px; }
 /* Width is set in syncHairlines() to exactly one device pixel — a CSS 1px at
    fractional DPR (1.25, 1.5…) straddles two physical pixels and siblings end
    up looking like different thicknesses depending on subpixel placement. */
@@ -107,7 +154,7 @@ const CSS = css`@layer vela.chrome {
     min-width: 13px;
     height: 13px;
     padding: 0 3px;
-    border-radius: 7px;
+    border-radius: 999px;
     background: ${t.accent};
     color: ${t.fg.onFill};
     font-size: 9px;
@@ -133,28 +180,201 @@ const CSS = css`@layer vela.chrome {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 32px;
-    height: 30px;
-    border-radius: ${t.radius.sm};
+    width: 34px;
+    height: 32px;
+    border-radius: ${t.radius.md};
     cursor: pointer;
     color: ${t.fg.muted};
-    font-size: 14px;
+    font-size: 20px;
+    transition:
+        background ${t.dur.fast} ${t.ease},
+        color ${t.dur.fast} ${t.ease},
+        transform ${t.dur.fast} ${t.ease};
 }
 .vela-widget-tool:hover:not(:disabled) { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-widget-tool:active:not(:disabled) { transform: scale(0.93); }
 .vela-widget-tool:disabled { opacity: 0.35; cursor: default; }
 .vela-widget-tool[data-active='1'] { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-widget-save-group { display: inline-flex; align-items: center; gap: 1px; }
+.vela-widget-save-caret {
+    all: unset;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 32px;
+    border-radius: ${t.radius.md};
+    cursor: pointer;
+    color: ${t.fg.muted};
+    transition:
+        background ${t.dur.fast} ${t.ease},
+        color ${t.dur.fast} ${t.ease},
+        transform ${t.dur.fast} ${t.ease};
+}
+.vela-widget-save-caret:hover { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-widget-save-caret:active { transform: scale(0.95); }
+.vela-widget-save-caret[data-active='1'] { background: ${t.hover}; color: ${t.accent}; }
+.vela-widget-topbar .vela-widget-save-caret .vela-icon { font-size: 13px; width: 13px; height: 13px; }
+
+.vela-save-layouts-pop {
+    width: 320px;
+    max-width: calc(100vw - 24px);
+    padding: 12px 14px 14px;
+    background: ${t.surface.elev};
+    border: 1px solid ${t.border.strong};
+    border-radius: ${t.radius.lg};
+    box-shadow: ${t.shadow.dialog};
+    color: ${t.fg};
+    font-family: ${t.font};
+    font-size: ${t.fontSize.md};
+}
+.vela-sl-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+}
+.vela-sl-title {
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: ${t.fg.bright};
+}
+.vela-sl-create {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+.vela-sl-input {
+    all: unset;
+    box-sizing: border-box;
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 30px;
+    padding: 0 9px;
+    border-radius: ${t.radius.md};
+    background: ${t.bg};
+    border: 1px solid ${t.border};
+    color: ${t.fg.bright};
+    font-family: ${t.font};
+    font-size: 12.5px;
+}
+.vela-sl-input:focus { border-color: ${t.accent}; }
+.vela-sl-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 260px;
+    overflow-y: auto;
+}
+.vela-sl-empty {
+    padding: 14px 8px;
+    text-align: center;
+    color: ${t.fg.muted};
+    font-size: 12px;
+    line-height: 1.45;
+}
+.vela-sl-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: ${t.radius.md};
+    border: 1px solid transparent;
+    background: transparent;
+    transition: background ${t.dur.fast} ${t.ease}, border-color ${t.dur.fast} ${t.ease};
+}
+.vela-sl-row:hover { background: ${t.hover}; }
+.vela-sl-row[data-active='1'] {
+    background: ${t.hover};
+    border-color: ${t.border.strong};
+}
+.vela-sl-load {
+    all: unset;
+    box-sizing: border-box;
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    cursor: pointer;
+}
+.vela-sl-name-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+.vela-sl-name {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: ${t.fg.bright};
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.vela-sl-badge {
+    flex: none;
+    padding: 1px 5px;
+    border-radius: ${t.radius.sm};
+    background: ${t.selected.bg};
+    color: ${t.selected.fg};
+    font-size: 10px;
+    font-weight: 600;
+}
+.vela-sl-summary {
+    font-size: 11px;
+    color: ${t.fg.muted};
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.vela-sl-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex: none;
+}
+.vela-sl-icon-btn {
+    all: unset;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: ${t.radius.sm};
+    color: ${t.fg.muted};
+    cursor: pointer;
+    font-size: 13px;
+}
+.vela-sl-icon-btn:hover { background: ${t.hover.strong}; color: ${t.fg.bright}; }
+.vela-sl-rename-form {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 1 1 auto;
+    min-width: 0;
+}
 .vela-widget-action {
     all: unset;
     box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 4px 8px;
-    border-radius: ${t.radius.sm};
+    padding: 4px 10px;
+    border-radius: ${t.radius.md};
     cursor: pointer;
     color: ${t.fg};
+    transition:
+        background ${t.dur.fast} ${t.ease},
+        color ${t.dur.fast} ${t.ease},
+        transform ${t.dur.fast} ${t.ease};
 }
 .vela-widget-action:hover { background: ${t.hover}; }
+.vela-widget-action:active { transform: scale(0.95); }
 
 }`;
 
@@ -176,21 +396,35 @@ export function priceStyleIcon(id: string): string | undefined {
 }
 
 registerIcon('export', svg16('<path d="M8 2.5v7.5M4.5 7 8 10.5 11.5 7M2.5 13.5h11"/>'));
+registerIcon('edit', svg16('<path d="M11.3 2.5a1.5 1.5 0 0 1 2.2 2.2L5.6 12.6 2.5 13.5l.9-3.1z"/>'));
+
+export interface TopbarSavedLayoutItem {
+    id: string;
+    name: string;
+    summary: string;
+    updatedAt?: number;
+}
 
 export interface TopbarOptions {
     symbol: string;
     onSymbolClick?: () => void;
     timeframe: string;
     timeframes: readonly string[];
+    /** Opens the free-form timeframe entry from the preset menu. */
+    onCustomTimeframe?: () => void;
     /** Favorite timeframes — duration-sorted quick-switch chips, stars in the
      *  dropdown rows. Push later changes with {@link Topbar.setTimeframeFavorites}. */
     timeframeFavorites?: readonly string[];
     priceStyle: string;
+    /** Starred chart styles, shown in the style picker. */
+    priceStyleFavorites?: readonly string[];
     onTimeframe: (tf: string) => void;
     /** A dropdown star was toggled. Omitted, the dropdown carries no stars and the
      *  chips never render — the host owns (and persists) the favorite set. */
     onTimeframeFavorite?: (tf: string, on: boolean) => void;
     onPriceStyle: (style: string) => void;
+    /** Called when a chart-style star is toggled. */
+    onPriceStyleFavorite?: (style: string, on: boolean) => void;
     /** Optional workspace LAYOUT dropdown (rendered after the style dropdown when
      *  given) — the grid-canvas picker composing uniform grids, with the workspace
      *  SYNC switches beside it. Everything is read live, so plugin-registered
@@ -200,7 +434,7 @@ export interface TopbarOptions {
         /** Current layout's picker-canvas shape (null = not canvas-expressible). */
         shape: () => LayoutPickerShape | null;
         /** Registered layouts the canvas cannot express — rendered as labeled rows. */
-        presets: () => Array<{ id: string; label: string }>;
+        presets: () => Array<{ id: string; label: string; glyph?: string }>;
         onSelectGrid: (rows: number, cols: number) => void;
         onSelectPreset: (id: string) => void;
         /** SYNC switch rows (re-read on every open and after each toggle). */
@@ -220,7 +454,25 @@ export interface TopbarOptions {
     onScreenshotClick?: () => void;
     /** Omitted ⇒ no full screen button: the shell has no full screen to enter. */
     onFullscreenClick?: () => void;
+    onLoginClick?: (anchor: HTMLElement) => void;
     onAlertsClick?: (anchor: HTMLElement) => void;
+    /** Explicit save button click (saves workspace state + loaded indicators). */
+    onSaveClick?: () => void;
+    /** Saved named chart layouts menu attached beside the topbar Save button. */
+    savedLayouts?: {
+        list: () => TopbarSavedLayoutItem[];
+        activeId: () => string | null;
+        defaultName?: () => string;
+        onSaveNew: (name: string) => void;
+        onLoad: (id: string) => void;
+        onOverwrite: (id: string) => void;
+        onRename: (id: string, name: string) => void;
+        onDelete: (id: string) => void;
+    };
+    /** Active theme id (`'light'`, `'black'`, `'dark'`, or a registered id). */
+    theme?: ThemeId;
+    /** Theme switcher callback from the topbar theme dropdown. */
+    onThemeChange?: (theme: ThemeId) => void;
     /** Live widget context for contributed actions (topbar target). */
     getContext?: () => WidgetContext;
     /** The host's declarative composition (see {@link TopbarComposition}) — which
@@ -244,16 +496,37 @@ const TEXT = {
     exportJson: msg('widget.topbar.exportJson', 'Export JSON'),
     screenshot: msg('widget.topbar.screenshot', 'Download screenshot'),
     fullscreen: msg('widget.topbar.fullscreen', 'Full screen'),
+    login: msg('widget.topbar.login', 'Log in'),
     alerts: msg('widget.topbar.alerts', 'Alerts'),
+    save: msg('widget.topbar.save', 'Save chart & indicators'),
+    saveLayouts: msg('widget.topbar.saveLayouts', 'Manage saved chart layouts'),
+    savedLayoutsTitle: msg('widget.topbar.savedLayoutsTitle', 'Saved chart layouts'),
+    layoutNamePlaceholder: msg('widget.topbar.layoutNamePlaceholder', 'New layout name…'),
+    saveNewLayout: msg('widget.topbar.saveNewLayout', 'Save New'),
+    noSavedLayouts: msg('widget.topbar.noSavedLayouts', 'No saved layouts yet. Save your current chart, drawings, data view, and indicators above.'),
+    activeLayoutBadge: msg('widget.topbar.activeLayoutBadge', 'Active'),
+    updateLayout: msg('widget.topbar.updateLayout', 'Update with current chart'),
+    renameLayout: msg('widget.topbar.renameLayout', 'Rename layout'),
+    deleteLayout: msg('widget.topbar.deleteLayout', 'Delete layout'),
+    closeSavedLayouts: msg('widget.topbar.closeSavedLayouts', 'Close'),
+    theme: msg('widget.topbar.theme', 'Theme'),
+    themeLight: msg('widget.topbar.themeLight', 'Light'),
+    themeBlack: msg('widget.topbar.themeBlack', 'Dark (Black)'),
+    themeDark: msg('widget.topbar.themeDark', 'Dark'),
     timeframe: msg('widget.topbar.timeframe', 'Timeframe'),
     chartStyle: msg('widget.topbar.chartStyle', 'Chart style'),
     layout: msg('widget.topbar.layout', 'Layout'),
     switchTimeframe: msg('widget.topbar.switchTimeframe', 'Switch timeframe to {timeframe}'),
     currentTimeframe: msg('widget.topbar.currentTimeframe', 'Timeframe — {timeframe}'),
     timeframeUnavailable: msg('widget.topbar.timeframeUnavailable', 'Not available for this symbol'),
+    customTimeframe: msg('widget.topbar.customTimeframe', 'Custom…'),
     currentLayout: msg('widget.topbar.currentLayout', 'Layout — {layout}'),
     currentStyle: msg('widget.topbar.currentStyle', 'Chart style — {style}'),
+    removeStyleFromToolbar: msg('widget.topbar.removeStyleFromToolbar', 'Remove from top toolbar'),
 };
+
+/** Reserved menu id: it cannot collide with a valid timeframe grammar value. */
+const CUSTOM_TIMEFRAME_ID = '__vela-custom-timeframe__';
 
 export class Topbar {
     readonly el: HTMLElement;
@@ -262,7 +535,11 @@ export class Topbar {
     private readonly tfChipsHost: HTMLElement;
     private readonly tfCaret: HTMLButtonElement;
     private tfFavs: string[];
+    private styleFavs: string[];
+    private readonly styleChipsHost: HTMLElement;
     private readonly styleButton: HTMLElement;
+    private styleChipTooltips: Tooltip[] = [];
+    private styleChipMenu: DropdownMenu | null = null;
     private layoutButton: HTMLElement | null = null;
     private layoutPicker: LayoutPicker | null = null;
     private layoutId: string | null = null;
@@ -280,6 +557,15 @@ export class Topbar {
     private redoBtn!: HTMLButtonElement;
     private replayBtn: HTMLButtonElement | null = null;
     private readonly exportMenu: DropdownMenu | null = null;
+    private saveLayoutsBtn: HTMLButtonElement | null = null;
+    private saveLayoutsPopover: Popover | null = null;
+    private saveLayoutsBody: HTMLElement | null = null;
+    private editingLayoutId: string | null = null;
+    private themeBtn: HTMLButtonElement | null = null;
+    private readonly themeMenu: DropdownMenu | null = null;
+    private loginBtn!: HTMLButtonElement;
+    private loginLabel: Text | null = null;
+    private loginAccount: LoginAccount | null = null;
     private alertsBtn!: HTMLButtonElement;
     private panelBtns = new Map<string, HTMLButtonElement>();
     private panelTooltips: Tooltip[] = [];
@@ -303,6 +589,7 @@ export class Topbar {
     private readonly opts: TopbarOptions;
     private timeframe: string;
     private priceStyle: string;
+    private themeId: ThemeId;
     /** Style ids the current symbol's data cannot draw: listed greyed, not selectable. */
     private unavailableStyles: ReadonlySet<string> = new Set();
     /** Timeframe ids the current symbol's data cannot serve: listed greyed, not selectable. */
@@ -333,9 +620,12 @@ export class Topbar {
         this.host = host;
         this.timeframe = opts.timeframe;
         this.priceStyle = opts.priceStyle;
+        this.themeId = opts.theme ?? 'dark';
+        this.styleFavs = [...(opts.priceStyleFavorites ?? [])];
         this.comp = resolveTopbarComposition(opts.composition);
         const vis = (id: string): boolean => topbarHas(this.comp, id);
         const doc = host.ownerDocument;
+        registerLoginIcons();
         injectChromeStyles(STYLE_ID, CSS, doc);
 
         this.el = doc.createElement('div');
@@ -358,8 +648,13 @@ export class Topbar {
         const tfGroup = doc.createElement('span');
         tfGroup.className = 'vela-widget-tf-group';
         tfGroup.append(this.tfChipsHost, this.tfCaret);
+        this.styleChipsHost = doc.createElement('span');
+        this.styleChipsHost.className = 'vela-widget-style-chips';
         this.styleButton = doc.createElement('button');
         this.styleButton.className = 'vela-widget-style';
+        const styleGroup = doc.createElement('span');
+        styleGroup.className = 'vela-widget-style-group';
+        styleGroup.append(this.styleChipsHost, this.styleButton);
         this.renderStyleButton(doc);
         // No callback ⇒ no button: a host hiding the built-in picker (composition
         // without 'indicators', or the deprecated `indicatorPicker: false`) must not
@@ -420,8 +715,64 @@ export class Topbar {
                 onSelect: (id) => opts.onExportClick?.(id as 'csv' | 'csv-unix' | 'json'),
             });
         }
+        let saveGroup: HTMLElement | null = null;
+        const saveBtn = vis('save') && opts.onSaveClick
+            ? tool('vela-widget-save', 'save', TEXT.save, opts.onSaveClick)
+            : null;
+        if (saveBtn) {
+            if (opts.savedLayouts) {
+                const caret = doc.createElement('button');
+                caret.type = 'button';
+                caret.className = 'vela-widget-save-caret';
+                caret.appendChild(iconEl('chevron-down', doc));
+                caret.setAttribute('aria-label', this.t(TEXT.saveLayouts));
+                this.labeledTooltip(caret, TEXT.saveLayouts, 'vela-tool-save-layouts', this.tooltips);
+                this.relabels.push(() => caret.setAttribute('aria-label', this.t(TEXT.saveLayouts)));
+                caret.addEventListener('click', () => this.toggleSaveLayoutsPopover());
+                this.saveLayoutsBtn = caret;
+                this.syncSaveLayoutsButton();
+                const group = doc.createElement('span');
+                group.className = 'vela-widget-save-group';
+                group.append(saveBtn, caret);
+                saveGroup = group;
+            } else {
+                saveGroup = saveBtn;
+            }
+        }
+        const themeBtn = vis('theme') && opts.onThemeChange
+            ? tool('vela-widget-theme', this.themeIconFor(this.themeId), TEXT.theme)
+            : null;
+        if (themeBtn) {
+            this.themeBtn = themeBtn;
+            themeBtn.dataset.theme = this.themeId;
+            this.themeMenu = new DropdownMenu({
+                trigger: themeBtn,
+                triggerId: 'vela-topbar-theme',
+                host,
+                side: 'bottom',
+                align: 'end',
+                items: this.themeItems(),
+                onSelect: (id) => {
+                    this.setTheme(id);
+                    opts.onThemeChange?.(id);
+                },
+            });
+        }
         const screenshotBtn = vis('screenshot') && !topbarActionOverride('screenshot') ? tool('vela-widget-screenshot', 'camera', TEXT.screenshot, opts.onScreenshotClick) : null;
         const fullscreenBtn = vis('fullscreen') && opts.onFullscreenClick ? tool('vela-widget-fullscreen', 'maximize', TEXT.fullscreen, opts.onFullscreenClick) : null;
+        if (vis('login')) {
+            this.loginBtn = doc.createElement('button');
+            this.loginBtn.type = 'button';
+            this.loginBtn.className = 'vela-widget-login';
+            const label = doc.createTextNode(this.t(TEXT.login));
+            this.loginLabel = label;
+            this.loginBtn.append(iconEl('user', doc), label);
+            this.loginBtn.setAttribute('aria-label', this.t(TEXT.login));
+            this.relabels.push(() => this.syncLoginButton());
+            if (opts.onLoginClick) this.loginBtn.addEventListener('click', () => opts.onLoginClick!(this.loginBtn));
+        } else {
+            this.loginBtn = doc.createElement('button');
+        }
         this.alertsBtn = vis('alerts') ? tool('vela-widget-alerts', 'bell', TEXT.alerts) : doc.createElement('button');
         this.alertsBtn.style.position = 'relative';
         if (opts.onAlertsClick) this.alertsBtn.addEventListener('click', () => opts.onAlertsClick!(this.alertsBtn));
@@ -481,7 +832,7 @@ export class Topbar {
                 case 'timeframes':
                     return [tfGroup];
                 case 'style':
-                    return [this.styleButton];
+                    return [styleGroup];
                 case 'layout':
                     return this.layoutButton ? [this.layoutButton] : [];
                 case 'indicators':
@@ -492,8 +843,14 @@ export class Topbar {
                     return left ? [this.leftActionsHost, this.leftActionsSep] : [this.actionsHost];
                 case 'undo-redo':
                     return [this.undoBtn, this.redoBtn];
+                case 'login':
+                    return [this.loginBtn];
                 case 'alerts':
                     return [this.alertsBtn];
+                case 'save':
+                    return saveGroup ? [saveGroup] : [];
+                case 'theme':
+                    return themeBtn ? [themeBtn] : [];
                 case 'panels':
                     return [this.panelsHost];
                 case 'export':
@@ -525,6 +882,7 @@ export class Topbar {
         this.el.append(...sideEls(this.comp.left, true), right);
         host.appendChild(this.el);
         this.renderTfChips();
+        this.renderStyleChips();
         // Snap after layout; RO catches later reflows (symbol / timeframe length).
         this.onHairlineSync();
         this.hairlineRo = new ResizeObserver(this.onHairlineSync);
@@ -555,7 +913,10 @@ export class Topbar {
             host,
             i18n: opts.i18n ?? null,
             items: this.tfItems(),
-            onSelect: (id) => opts.onTimeframe(id),
+            onSelect: (id) => {
+                if (id === CUSTOM_TIMEFRAME_ID) opts.onCustomTimeframe?.();
+                else opts.onTimeframe(id);
+            },
             onFavorite: (id, on) => opts.onTimeframeFavorite?.(id, on),
             // Timeframe labels are two-or-three characters ("1m", "4h", "1D") — the
             // stylesheet's default min-width would leave the list mostly empty.
@@ -565,8 +926,10 @@ export class Topbar {
             trigger: this.styleButton,
             triggerId: 'vela-topbar-style',
             host,
+            i18n: opts.i18n ?? null,
             items: this.styleItems(),
             onSelect: (id) => opts.onPriceStyle(id),
+            onFavorite: (id, on) => opts.onPriceStyleFavorite?.(id, on),
             iconBadges: true,
         });
     }
@@ -635,8 +998,75 @@ export class Topbar {
     setPriceStyle(style: string, unavailable: readonly string[] = []): void {
         this.priceStyle = style;
         this.unavailableStyles = new Set(unavailable);
-        this.renderStyleButton(this.styleButton.ownerDocument);
+        this.renderStyleChips();
         this.styleMenu.setItems(this.styleItems());
+    }
+
+    /** Update the stars in the chart-style menu and quick-switch toolbar chips. */
+    setPriceStyleFavorites(favs: readonly string[]): void {
+        this.styleFavs = [...favs];
+        this.renderStyleChips();
+        this.styleMenu.setItems(this.styleItems());
+    }
+
+    /** Rebuild pinned chart-style favorite buttons and right-click removal context menu. */
+    private renderStyleChips(): void {
+        const doc = this.el.ownerDocument;
+        for (const tip of this.styleChipTooltips) tip.destroy();
+        this.styleChipTooltips = [];
+        this.styleChipsHost.replaceChildren();
+
+        const valid = new Set(priceStyleIds());
+        const stars = this.opts.onPriceStyleFavorite !== undefined;
+        const favs = stars ? this.styleFavs.filter((id) => valid.has(id)) : [];
+        const shown = favs.length === 0 ? [] : favs.includes(this.priceStyle) ? favs : [...favs, this.priceStyle];
+
+        for (const id of shown) {
+            const label = priceStyleLabel(id, this.i18n);
+            const icon = priceStyleIcon(id);
+            const isCurrent = id === this.priceStyle;
+            const isFav = favs.includes(id);
+
+            const b = doc.createElement('button');
+            b.type = 'button';
+            b.className = 'vela-widget-style-chip';
+            b.dataset.style = id;
+            if (isCurrent) {
+                b.dataset.current = '1';
+                b.setAttribute('aria-current', 'true');
+            }
+            if (icon) b.appendChild(iconEl(icon, doc));
+            else b.appendChild(doc.createTextNode(label));
+            b.setAttribute('aria-label', label);
+            this.styleChipTooltips.push(new Tooltip(b, { content: label, triggerId: `vela-style-chip-${id}`, host: this.host }));
+
+            if (!isCurrent) {
+                b.addEventListener('click', () => this.opts.onPriceStyle(id));
+            }
+            if (isFav && stars) {
+                b.addEventListener('contextmenu', (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    this.openStyleChipContextMenu(id, e.clientX, e.clientY);
+                });
+            }
+            this.styleChipsHost.appendChild(b);
+        }
+
+        this.renderStyleButton(doc, shown.length > 0);
+        this.onHairlineSync();
+    }
+
+    private openStyleChipContextMenu(styleId: string, x: number, y: number): void {
+        this.styleChipMenu?.destroy();
+        this.styleChipMenu = new DropdownMenu({
+            host: this.host,
+            items: [{ id: 'remove', label: this.t(TEXT.removeStyleFromToolbar), icon: 'close' }],
+            onSelect: (actionId) => {
+                if (actionId === 'remove') this.opts.onPriceStyleFavorite?.(styleId, false);
+            },
+        });
+        this.styleChipMenu.openAt(x, y);
     }
 
     /** Reflect the current workspace layout (no-op without the layout dropdown). */
@@ -663,8 +1093,15 @@ export class Topbar {
         this.layoutButton.setAttribute('aria-label', this.t(TEXT.currentLayout, { layout: this.layoutId ?? '' }));
     }
 
-    private renderStyleButton(doc: Document): void {
+    private renderStyleButton(doc: Document, hasChips = false): void {
         this.styleButton.replaceChildren();
+        if (hasChips) {
+            this.styleButton.dataset.chips = '1';
+            this.styleButton.appendChild(iconEl('chevron-down', doc));
+            this.styleButton.setAttribute('aria-label', this.t(TEXT.chartStyle));
+            return;
+        }
+        delete this.styleButton.dataset.chips;
         const icon = priceStyleIcon(this.priceStyle);
         // Icon-only entry (like the reference app); the label lives in the tooltip and the
         // dropdown rows. Unknown plugin styles without an icon fall back to their label.
@@ -759,6 +1196,30 @@ export class Topbar {
         this.alertsBadge.style.display = n > 0 ? '' : 'none';
     }
 
+    /** Reflect the signed-in account on the topbar login button (null returns to "Log in"). */
+    setLoginAccount(account: LoginAccount | null): void {
+        this.loginAccount = account;
+        this.syncLoginButton();
+    }
+
+    private syncLoginButton(): void {
+        const text = this.loginAccount ? (this.loginAccount.name || this.loginAccount.email) : this.t(TEXT.login);
+        if (this.loginLabel) this.loginLabel.textContent = text;
+        this.loginBtn.setAttribute('aria-label', text);
+        if (this.loginAccount) this.loginBtn.dataset.signedIn = '1';
+        else delete this.loginBtn.dataset.signedIn;
+    }
+
+    /** Reflect the active workspace theme id (`light`, `black`, `dark`, or registered id). */
+    setTheme(theme: ThemeId): void {
+        this.themeId = theme;
+        if (this.themeBtn) {
+            this.themeBtn.dataset.theme = theme;
+            this.themeBtn.replaceChildren(iconEl(this.themeIconFor(theme), this.themeBtn.ownerDocument));
+        }
+        this.themeMenu?.setItems(this.themeItems());
+    }
+
     /**
      * Replace the side-panel toggle group — one icon button per docked panel, in the dock's own
      * order. The dock calls this whenever its panel set changes (built-ins at construction,
@@ -783,16 +1244,251 @@ export class Topbar {
         if (btn) btn.dataset.active = open ? '1' : '';
     }
 
+    /** Refresh saved layouts UI (active caret highlight & open popover list). */
+    refreshSavedLayouts(): void {
+        this.syncSaveLayoutsButton();
+        if (this.saveLayoutsBody && this.saveLayoutsPopover) {
+            this.renderSaveLayoutsBody(this.saveLayoutsBody);
+        }
+    }
+
+    private syncSaveLayoutsButton(): void {
+        if (!this.saveLayoutsBtn || !this.opts.savedLayouts) return;
+        const active = this.opts.savedLayouts.activeId() !== null;
+        this.saveLayoutsBtn.dataset.active = active ? '1' : '0';
+    }
+
+    private toggleSaveLayoutsPopover(): void {
+        if (this.saveLayoutsPopover) {
+            this.closeSaveLayoutsPopover();
+            return;
+        }
+        if (!this.saveLayoutsBtn || !this.opts.savedLayouts) return;
+        this.editingLayoutId = null;
+        this.saveLayoutsPopover = new Popover({
+            trigger: this.saveLayoutsBtn,
+            host: this.host,
+            side: 'bottom',
+            align: 'end',
+            sideOffset: 6,
+            className: 'vela-save-layouts-pop',
+            content: (body) => {
+                this.saveLayoutsBody = body;
+                this.renderSaveLayoutsBody(body);
+            },
+            onClose: () => {
+                this.saveLayoutsPopover = null;
+                this.saveLayoutsBody = null;
+                this.editingLayoutId = null;
+            },
+        });
+        this.saveLayoutsPopover.show();
+    }
+
+    private closeSaveLayoutsPopover(): void {
+        this.saveLayoutsPopover?.destroy();
+        this.saveLayoutsPopover = null;
+        this.saveLayoutsBody = null;
+        this.editingLayoutId = null;
+    }
+
+    private renderSaveLayoutsBody(body: HTMLElement): void {
+        const api = this.opts.savedLayouts;
+        if (!api) return;
+        const doc = this.el.ownerDocument;
+        body.replaceChildren();
+
+        const hdr = doc.createElement('div');
+        hdr.className = 'vela-sl-hdr';
+        const title = doc.createElement('h4');
+        title.className = 'vela-sl-title';
+        title.textContent = this.t(TEXT.savedLayoutsTitle);
+        const closeBtn = createButton({
+            variant: 'ghost',
+            size: 'icon-xs',
+            icon: 'close',
+            label: this.t(TEXT.closeSavedLayouts),
+            onClick: () => this.closeSaveLayoutsPopover(),
+        });
+        hdr.append(title, closeBtn.el);
+        body.appendChild(hdr);
+
+        const createRow = doc.createElement('form');
+        createRow.className = 'vela-sl-create';
+        const input = doc.createElement('input');
+        input.type = 'text';
+        input.className = 'vela-sl-input';
+        input.placeholder = this.t(TEXT.layoutNamePlaceholder);
+        const suggested = api.defaultName?.();
+        if (suggested) input.value = suggested;
+        const submitBtn = createButton({
+            variant: 'default',
+            size: 'sm',
+            text: this.t(TEXT.saveNewLayout),
+            className: 'vela-sl-save-new',
+            onClick: () => submitNew(),
+        });
+        const submitNew = (): void => {
+            const name = input.value.trim() || suggested || 'Layout';
+            api.onSaveNew(name);
+            this.refreshSavedLayouts();
+        };
+        createRow.addEventListener('submit', (e) => {
+            e.preventDefault();
+            submitNew();
+        });
+        createRow.append(input, submitBtn.el);
+        body.appendChild(createRow);
+
+        const list = doc.createElement('div');
+        list.className = 'vela-sl-list';
+        const items = api.list();
+        const activeId = api.activeId();
+
+        if (items.length === 0) {
+            const empty = doc.createElement('div');
+            empty.className = 'vela-sl-empty';
+            empty.textContent = this.t(TEXT.noSavedLayouts);
+            list.appendChild(empty);
+        } else {
+            for (const item of items) {
+                const isActive = item.id === activeId;
+                const row = doc.createElement('div');
+                row.className = 'vela-sl-row';
+                row.dataset.layoutId = item.id;
+                row.dataset.active = isActive ? '1' : '0';
+
+                if (this.editingLayoutId === item.id) {
+                    const form = doc.createElement('form');
+                    form.className = 'vela-sl-rename-form';
+                    const editInput = doc.createElement('input');
+                    editInput.type = 'text';
+                    editInput.className = 'vela-sl-input';
+                    editInput.value = item.name;
+                    const commitRename = (save: boolean): void => {
+                        if (save) {
+                            const nextName = editInput.value.trim();
+                            if (nextName) api.onRename(item.id, nextName);
+                        }
+                        this.editingLayoutId = null;
+                        this.renderSaveLayoutsBody(body);
+                    };
+                    editInput.addEventListener('keydown', (e) => {
+                        if (e.key === 'Enter') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            commitRename(true);
+                        } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            commitRename(false);
+                        }
+                    });
+                    form.addEventListener('submit', (e) => {
+                        e.preventDefault();
+                        commitRename(true);
+                    });
+                    const okBtn = createButton({
+                        variant: 'secondary',
+                        size: 'xs',
+                        icon: 'check',
+                        label: this.t(TEXT.renameLayout),
+                        onClick: () => commitRename(true),
+                    });
+                    form.append(editInput, okBtn.el);
+                    row.appendChild(form);
+                    queueMicrotask(() => {
+                        editInput.focus();
+                        editInput.select();
+                    });
+                } else {
+                    const loadBtn = doc.createElement('button');
+                    loadBtn.type = 'button';
+                    loadBtn.className = 'vela-sl-load';
+                    loadBtn.addEventListener('click', () => {
+                        api.onLoad(item.id);
+                        this.closeSaveLayoutsPopover();
+                    });
+
+                    const nameRow = doc.createElement('span');
+                    nameRow.className = 'vela-sl-name-row';
+                    const nameEl = doc.createElement('span');
+                    nameEl.className = 'vela-sl-name';
+                    nameEl.textContent = item.name;
+                    nameRow.appendChild(nameEl);
+                    if (isActive) {
+                        const badge = doc.createElement('span');
+                        badge.className = 'vela-sl-badge';
+                        badge.textContent = this.t(TEXT.activeLayoutBadge);
+                        nameRow.appendChild(badge);
+                    }
+                    const summaryEl = doc.createElement('span');
+                    summaryEl.className = 'vela-sl-summary';
+                    summaryEl.textContent = item.summary;
+                    loadBtn.append(nameRow, summaryEl);
+
+                    const actions = doc.createElement('div');
+                    actions.className = 'vela-sl-actions';
+
+                    const updateBtn = doc.createElement('button');
+                    updateBtn.type = 'button';
+                    updateBtn.className = 'vela-sl-icon-btn vela-sl-update';
+                    updateBtn.title = this.t(TEXT.updateLayout);
+                    updateBtn.setAttribute('aria-label', this.t(TEXT.updateLayout));
+                    updateBtn.appendChild(iconEl('save', doc));
+                    updateBtn.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        api.onOverwrite(item.id);
+                        this.refreshSavedLayouts();
+                    });
+
+                    const renameBtn = doc.createElement('button');
+                    renameBtn.type = 'button';
+                    renameBtn.className = 'vela-sl-icon-btn vela-sl-rename';
+                    renameBtn.title = this.t(TEXT.renameLayout);
+                    renameBtn.setAttribute('aria-label', this.t(TEXT.renameLayout));
+                    renameBtn.appendChild(iconEl('edit', doc));
+                    renameBtn.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        this.editingLayoutId = item.id;
+                        this.renderSaveLayoutsBody(body);
+                    });
+
+                    const deleteBtn = doc.createElement('button');
+                    deleteBtn.type = 'button';
+                    deleteBtn.className = 'vela-sl-icon-btn vela-sl-delete';
+                    deleteBtn.title = this.t(TEXT.deleteLayout);
+                    deleteBtn.setAttribute('aria-label', this.t(TEXT.deleteLayout));
+                    deleteBtn.appendChild(iconEl('close', doc));
+                    deleteBtn.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        api.onDelete(item.id);
+                        this.refreshSavedLayouts();
+                    });
+
+                    actions.append(updateBtn, renameBtn, deleteBtn);
+                    row.append(loadBtn, actions);
+                }
+
+                list.appendChild(row);
+            }
+        }
+        body.appendChild(list);
+    }
+
     destroy(): void {
+        this.closeSaveLayoutsPopover();
         this.hairlineRo?.disconnect();
         const win = this.el.ownerDocument.defaultView;
         win?.removeEventListener('resize', this.onHairlineSync);
         if (this.hairlineRaf) win?.cancelAnimationFrame(this.hairlineRaf);
         this.tfMenu.destroy();
         this.styleMenu.destroy();
+        this.styleChipMenu?.destroy();
         this.exportMenu?.destroy();
+        this.themeMenu?.destroy();
         this.layoutPicker?.destroy();
-        for (const t of [...this.tooltips, ...this.panelTooltips, ...this.actionTooltips]) t.destroy();
+        for (const t of [...this.tooltips, ...this.styleChipTooltips, ...this.panelTooltips, ...this.actionTooltips]) t.destroy();
         this.el.remove();
     }
 
@@ -827,13 +1523,36 @@ export class Topbar {
     relocalize(): void {
         for (const relabel of this.relabels) relabel();
         this.renderTfChips();
-        this.renderStyleButton(this.styleButton.ownerDocument);
+        this.renderStyleChips();
         if (this.layoutButton) this.renderLayoutButton(this.layoutButton.ownerDocument);
         this.tfMenu.setItems(this.tfItems());
         this.styleMenu.setItems(this.styleItems());
         this.exportMenu?.setItems(this.exportItems());
+        this.themeMenu?.setItems(this.themeItems());
         this.layoutPicker?.relabel();
         this.renderActions();
+    }
+
+    private themeIconFor(theme: ThemeId): string {
+        return theme === 'light' ? 'market-open' : 'market-closed';
+    }
+
+    private themeItems(): MenuItemDescriptor[] {
+        const builtins: MenuItemDescriptor[] = [
+            { id: 'light', label: this.t(TEXT.themeLight), icon: 'market-open', checked: this.themeId === 'light' },
+            { id: 'black', label: this.t(TEXT.themeBlack), icon: 'market-closed', checked: this.themeId === 'black' },
+            { id: 'dark', label: this.t(TEXT.themeDark), icon: 'market-closed', checked: this.themeId === 'dark' },
+        ];
+        const extra = registeredThemes();
+        return [
+            ...builtins,
+            ...extra.map((r, i) => ({
+                id: r.id,
+                label: r.label,
+                checked: this.themeId === r.id,
+                ...(i === 0 ? { separatorBefore: true } : {}),
+            })),
+        ];
     }
 
     /** Paint each `.vela-sep` as exactly one device pixel, snapped to the pixel grid. */
@@ -854,7 +1573,10 @@ export class Topbar {
         // Stars only when the host handles the toggle — a starless dropdown otherwise.
         const stars = this.opts.onTimeframeFavorite !== undefined;
         let prevGroup: string | null = null;
-        return this.opts.timeframes.map((tf) => {
+        // A custom interval becomes a normal selectable row while it is active, so the
+        // user can star it and keep it in the quick-switch chips.
+        const timeframes = this.opts.timeframes.includes(this.timeframe) ? this.opts.timeframes : [...this.opts.timeframes, this.timeframe];
+        const items: MenuItemDescriptor[] = timeframes.map((tf) => {
             const group = timeframeFamily(tf);
             const separatorBefore = prevGroup !== null && group !== prevGroup;
             prevGroup = group;
@@ -868,6 +1590,10 @@ export class Topbar {
                 ...(stars ? { favorite: this.tfFavs.includes(tf) } : {}),
             };
         });
+        if (this.opts.onCustomTimeframe) {
+            items.push({ id: CUSTOM_TIMEFRAME_ID, label: this.t(TEXT.customTimeframe), separatorBefore: items.length > 0 });
+        }
+        return items;
     }
 
     private styleItems(): MenuItemDescriptor[] {
@@ -875,6 +1601,7 @@ export class Topbar {
         // up here automatically — the SDK's style-picker contribution). Registered types
         // sit BELOW a separator: the built-in price styles and the plugin chart types
         // read as two distinct families.
+        const stars = this.opts.onPriceStyleFavorite !== undefined;
         return priceStyleIds().map((id, i) => ({
             id,
             label: priceStyleLabel(id, this.i18n),
@@ -882,6 +1609,7 @@ export class Topbar {
             checked: id === this.priceStyle,
             separatorBefore: i === BUILTIN_PRICE_STYLES.length,
             ...(this.unavailableStyles.has(id) ? { disabled: true, title: this.t(PRICE_STYLE_UNAVAILABLE) } : {}),
+            ...(stars ? { favorite: this.styleFavs.includes(id) } : {}),
         }));
     }
 

@@ -6,6 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import { NativeRenderer } from '../src/renderers/native/NativeRenderer';
 import { EaseSetting } from '../src/renderers/native/core/Animator';
+import { InvalidateLevel } from '../src/renderers/native/core/Scheduler';
 import { mergeConfig } from '../src/renderers/native/core/chartConfig';
 import {
     resolveAnimations,
@@ -270,5 +271,146 @@ describe('rich config: the Animation switches (on/off only, durations remembered
         expect(out.animations).toEqual({ zoom: false, pan: true, autoscale: true, intro: true });
         expect(mergeConfig(base, {}).animations).toEqual(base.animations);
         expect(mergeConfig(base, { animations: 'off' }).animations).toEqual(base.animations);
+    });
+});
+
+describe('crosshair glide and animated visible-range transitions', () => {
+    it('crosshair smoothly eases toward the snapped bar without triggering full data repaints or viewport events', () => {
+        const { anyR, starts } = makeRenderer({ zoom: true, pan: true });
+        let dataPaints = 0;
+        let chRenders = 0;
+        anyR.paintData = () => { dataPaints += 1; };
+        anyR.renderCrosshairLayer = () => { chRenders += 1; };
+
+        // Enter plot at x = 100, y = 80 and then jump cursor to x = 220, y = 140
+        anyR.handlePointerMove(100, 80);
+        expect(starts()).toBe(1);
+        expect(anyR.crosshairAlpha).toBeLessThan(1);
+
+        anyR.handlePointerMove(220, 140);
+        const mid = anyR.animTick(16);
+        expect(mid).toBe(true);
+        expect(anyR.crosshairAnimX).toBeGreaterThan(100);
+        expect(anyR.crosshairAnimX).toBeLessThan(220);
+        expect(anyR.crosshairAnimY).toBeGreaterThan(80);
+        expect(anyR.crosshairAnimY).toBeLessThan(140);
+        expect(dataPaints).toBe(0);
+        expect(chRenders).toBe(1);
+
+        // Converges cleanly and stops
+        for (let i = 0; i < 20; i += 1) anyR.animTick(32);
+        expect(anyR.animTick(32)).toBe(false);
+        expect(anyR.crosshairAlpha).toBe(1);
+    });
+
+    it('setVisibleRange with animate: true glides smoothly across frames instead of snapping', () => {
+        const { r, anyR, starts } = makeRenderer({ zoom: true, pan: true, scroll: 120 });
+        anyR.paintData = () => {};
+        anyR.updateLegendValues = () => {};
+        anyR.renderCrosshairLayer = () => {};
+        const from = anyR.coords.logicalToTime(10);
+        const to = anyR.coords.logicalToTime(40);
+        const before = anyR.coords.getViewport();
+
+        r.setVisibleRange({ from, to }, { rightMargin: true, animate: true });
+        expect(starts()).toBe(1);
+        expect(anyR.viewportTarget).not.toBeNull();
+        expect(anyR.coords.getViewport()).toEqual(before);
+
+        const more = anyR.animTick(40);
+        expect(more).toBe(true);
+        expect(anyR.coords.getViewport().rightOffset).not.toBe(before.rightOffset);
+
+        for (let i = 0; i < 40; i += 1) anyR.animTick(40);
+        expect(anyR.viewportTarget).toBeNull();
+    });
+
+    it('animations: false snaps crosshair immediately with no interpolation state', () => {
+        const { anyR, starts } = makeRenderer(false);
+        anyR.handlePointerMove(100, 80);
+        expect(starts()).toBe(0);
+        expect(anyR.crosshairAnimX).toBeNull();
+        expect(anyR.crosshairAnimY).toBeNull();
+        expect(anyR.crosshairAlpha).toBe(1);
+    });
+
+    it('scheduler Full invalidations during active crosshair animation are never dropped in animTick', () => {
+        const { anyR } = makeRenderer({ zoom: true, pan: true });
+        let dataPaints = 0;
+        let chRenders = 0;
+        anyR.computeScales = () => {};
+        anyR.easeScales = () => false;
+        anyR.paintData = () => {
+            dataPaints += 1;
+            anyR.pendingDataPaint = false;
+            anyR.pendingChromePaint = false;
+        };
+        anyR.renderCrosshairLayer = () => { chRenders += 1; };
+        anyR.updateLegendValues = () => {};
+
+        anyR.animator = { active: true, start: () => {}, stop: () => {} };
+        anyR.handlePointerMove(100, 80);
+        anyR.handlePointerMove(220, 140);
+        anyR.renderFrame(InvalidateLevel.Full);
+        expect(anyR.pendingDataPaint).toBe(true);
+
+        anyR.animTick(16);
+        expect(dataPaints).toBe(1);
+        expect(chRenders).toBe(1);
+        expect(anyR.pendingDataPaint).toBe(false);
+    });
+
+    it('cursor drag eases smoothly across frames, keeps crosshair locked during drag, and settles to target without coasting', () => {
+        const { anyR, starts } = makeRenderer({ zoom: true, pan: true });
+        let dataPaints = 0;
+        let chRenders = 0;
+        let chEvents = 0;
+        anyR.onCrosshairMove(() => { chEvents += 1; });
+        anyR.computeScales = () => {};
+        anyR.easeScales = () => false;
+        anyR.paintData = () => {
+            dataPaints += 1;
+            anyR.pendingDataPaint = false;
+        };
+        anyR.renderCrosshairLayer = () => { chRenders += 1; };
+        anyR.updateLegendValues = () => {};
+
+        const startRo = anyR.coords.getViewport().rightOffset;
+        anyR.dragViewport({ barSpacing: 10, rightOffset: startRo + 10 }, true);
+        anyR.handlePointerMove(300, 100);
+        expect(starts()).toBeGreaterThanOrEqual(1);
+        expect(anyR.dragTargetRO).toBe(startRo + 10);
+
+        const active = anyR.animTick(16);
+        expect(active).toBe(true);
+        const midRo = anyR.coords.getViewport().rightOffset;
+        expect(midRo).toBeGreaterThan(startRo);
+        expect(midRo).toBeLessThan(startRo + 10);
+        expect(dataPaints).toBe(1);
+        expect(chRenders).toBe(1);
+        // Crosshair locks to pointer/bar cleanly instead of rubber-banding while dragging
+        expect(anyR.crosshairAnimY).toBe(100);
+
+        anyR.endDragViewport();
+        for (let i = 0; i < 20; i += 1) anyR.animTick(16);
+        expect(anyR.animTick(16)).toBe(false);
+        expect(anyR.dragTargetRO).toBeNull();
+        expect(anyR.coords.getViewport().rightOffset).toBe(startRo + 10);
+        expect(chEvents).toBeGreaterThanOrEqual(1);
+    });
+
+    it('touch drag tracks 1:1 on the next frame while still driving Animator for gliding autoscale', () => {
+        const { anyR, starts } = makeRenderer({ zoom: true, pan: true, autoscale: 120 });
+        anyR.computeScales = () => {};
+        anyR.easeScales = () => false;
+        anyR.paintData = () => { anyR.pendingDataPaint = false; };
+        anyR.renderCrosshairLayer = () => {};
+        anyR.updateLegendValues = () => {};
+
+        const startRo = anyR.coords.getViewport().rightOffset;
+        anyR.dragViewport({ barSpacing: 10, rightOffset: startRo + 6 }, false);
+        expect(starts()).toBe(1);
+        expect(anyR.animTick(16)).toBe(false);
+        expect(anyR.coords.getViewport().rightOffset).toBe(startRo + 6);
     });
 });

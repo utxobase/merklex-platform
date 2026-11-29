@@ -40,10 +40,7 @@
         "declaration-no-important": 1
     },
     "src/widget/bar-replay.ts": {
-        "declaration-no-important": 1,
-        "selector-class-pattern": 2,
-        "unit-disallowed-list": 2,
-        "vela/token-values": 4
+        "vela/token-values": 1
     },
     "src/widget/bottombar.ts": {
         "selector-class-pattern": 2
@@ -60,14 +57,13 @@
         "vela/token-values": 4
     },
     "src/widget/indicator-picker.ts": {
-        "declaration-property-value-disallowed-list": 1,
-        "vela/token-values": 2
+        "declaration-property-value-disallowed-list": 1
     },
     "src/widget/layout-picker.ts": {
         "no-descending-specificity": 1,
         "selector-class-pattern": 2,
         "unit-disallowed-list": 4,
-        "vela/token-values": 3
+        "vela/token-values": 1
     },
     "src/widget/mobile-bar.ts": {
         "declaration-no-important": 1,
@@ -98,9 +94,6 @@
         "vela/no-raw-token-var": 1,
         "vela/token-values": 4
     },
-    "src/widget/sidebar.ts": {
-        "vela/token-values": 1
-    },
     "src/widget/statusline.ts": {
         "custom-property-pattern": 3,
         "declaration-no-important": 1,
@@ -111,9 +104,7 @@
     },
     "src/widget/symbol-picker.ts": {
         "color-no-hex": 2,
-        "declaration-property-value-disallowed-list": 1,
-        "no-descending-specificity": 1,
-        "vela/token-values": 3
+        "declaration-property-value-disallowed-list": 1
     },
     "src/widget/timeframe-drawer.ts": {
         "no-descending-specificity": 2,
@@ -131,8 +122,7 @@
     },
     "src/widget/topbar.ts": {
         "declaration-no-important": 1,
-        "no-descending-specificity": 2,
-        "vela/token-values": 1
+        "no-descending-specificity": 1
     },
     "src/widget/watermark.ts": {
         "custom-property-pattern": 4,

@@ -100,7 +100,9 @@ export const BUTTON_CSS = css`
                     background ${t.dur.fast} ease,
                     color ${t.dur.fast} ease,
                     opacity ${t.dur.fast} ease,
-                    border-color ${t.dur.fast} ease;
+                    border-color ${t.dur.fast} ease,
+                    transform ${t.dur.fast} ${t.ease},
+                    box-shadow ${t.dur.fast} ease;
 
                 &:where(:not([hidden])) {
                     display: inline-flex;
@@ -150,7 +152,7 @@ export const BUTTON_CSS = css`
                     height: ${buttonDef.vars['height-xs']};
                     padding: 0 8px;
                     font-size: ${buttonDef.vars['font-size-xs']};
-                    border-radius: ${t.radius.sm};
+                    border-radius: ${t.radius.md};
                 }
                 &[data-size='lg'],
                 &[data-size='icon-lg'] {
@@ -186,6 +188,9 @@ export const BUTTON_CSS = css`
                     background: ${t.hover};
                     color: ${t.fg.bright};
                     border-color: ${t.fg.muted};
+                }
+                &:not(:disabled):active {
+                    transform: scale(0.96);
                 }
                 &[data-variant='default'] {
                     border-color: ${t.selected.bg};

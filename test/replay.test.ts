@@ -562,6 +562,50 @@ describe('chart.replay', () => {
         expect(ends).toEqual([]);
     });
 
+    it('pause() and play() during an in-flight timeframe switch control whether playback resumes', async () => {
+        const { chart, feed, renderer } = make();
+        await chart.ready();
+        const cursor = renderer.bars[49]!.time;
+        await chart.replay.start({ from: cursor });
+        chart.replay.play(1000);
+
+        let release!: () => void;
+        const gate = new Promise<void>((r) => (release = r));
+        const load = feed.load.bind(feed);
+        feed.load = async (cfg) => {
+            await gate;
+            return load(cfg);
+        };
+
+        const switching = chart.setMarket({ timeframe: '30' });
+        expect(chart.replay.state).toMatchObject({ active: true, playing: true });
+
+        // User hits Pause while the new timeframe is still loading: must cancel resume-play.
+        chart.replay.pause();
+        expect(chart.replay.state.playing).toBe(false);
+
+        release();
+        await switching;
+        await flush();
+        expect(chart.replay.state).toMatchObject({ active: true, playing: false });
+
+        // User switches again while paused, and hits Play while still loading: must start playing on land.
+        const gate2 = new Promise<void>((r) => (release = r));
+        feed.load = async (cfg) => {
+            await gate2;
+            return load(cfg);
+        };
+        const switching2 = chart.setMarket({ timeframe: '60' });
+        chart.replay.play(500);
+        expect(chart.replay.state).toMatchObject({ active: true, playing: true, intervalMs: 500 });
+
+        release();
+        await switching2;
+        await flush();
+        expect(chart.replay.state).toMatchObject({ active: true, playing: true, intervalMs: 500 });
+        chart.replay.stop();
+    });
+
     it('native indicators restart without live data, and live again on stop and on finish', async () => {
         const contexts: NativeIndicatorContext[] = [];
         registerNativeIndicator({

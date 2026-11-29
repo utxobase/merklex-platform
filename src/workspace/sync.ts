@@ -102,6 +102,7 @@ export const STYLE_SYNC_CONFIG_KEYS = [
     'layout',
     'panes',
     'grid',
+    'canvas',
     'margins',
     'priceScale',
     'crosshair',

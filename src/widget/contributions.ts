@@ -8,7 +8,7 @@ import type { SerializedDrawing } from '../core/drawings';
 import type { ScriptingEngine } from '../core/ports/ScriptingEngine';
 import type { SymbolDescriptor } from '../core/ports/DataProvider';
 import type { InputValue } from '../core/model/inputs';
-import type { IndicatorHandle } from '../core/IndicatorHandle';
+import type { CodeUpdateResult, IndicatorHandle } from '../core/IndicatorHandle';
 import type { MessageLike, Translator } from '../core/i18n/types';
 import { textOf } from '../core/i18n/text';
 import { TOPBAR_BUILTIN_IDS } from './topbar-composition';
@@ -60,7 +60,11 @@ export interface WidgetContext {
      *  recorded action, so redo re-adds it even after the original handle died. The
      *  shell does NOT persist these across reloads (they are not manifest entries) —
      *  a plugin that wants them back owns that via {@link registerStatePersistence}. */
-    addIndicator(entry: ExternalIndicatorEntry): void;
+    addIndicator(entry: ExternalIndicatorEntry): IndicatorHandle | null | void;
+    /** Update a previously added script indicator in place (hot-swap code via `handle.updateCode`). */
+    updateIndicator?(id: string, entry: ExternalIndicatorEntry): Promise<CodeUpdateResult>;
+    /** Whether a script indicator with `id` is currently live on the active chart. */
+    hasIndicator?(id: string): boolean;
     /** Add a native (core-computed) indicator to the active chart through the shell —
      *  recorded in the undo/redo timeline, unlike the raw `chart.addNativeIndicator`. */
     addNativeIndicator(type: string): void;
@@ -537,7 +541,11 @@ function legendInfoOf(h: IndicatorHandle): LegendIndicatorInfo {
  * indicator on THAT chart, gates each descriptor, and binds `run` to a fresh context per
  * click (never a cached one; the widget context rule). Both shells wire exactly this.
  */
-export function legendActionsProviderFor(chart: Vela, context: () => WidgetContext): (indicatorId: string) => LegendActionView[] {
+export function legendActionsProviderFor(
+    chart: Vela,
+    context: () => WidgetContext,
+    builtin: readonly LegendActionDescriptor[] = [],
+): (indicatorId: string) => LegendActionView[] {
     return (indicatorId) => {
         const find = (): IndicatorHandle | undefined => chart.indicators().find((h) => h.id === indicatorId);
         const handle = find();
@@ -545,7 +553,8 @@ export function legendActionsProviderFor(chart: Vela, context: () => WidgetConte
         const info = legendInfoOf(handle);
         // `run` reads the indicator AGAIN at click time: rows are built once, and an
         // in-place code update since then must not hand the action the old source.
-        return legendActions()
+        return [...legendActions(), ...builtin]
+            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
             .filter((d) => !d.when || d.when(info))
             .map((d) => ({ id: d.id, icon: d.icon, tooltip: textOf(chart.i18n, d.tooltip), run: () => d.run(context(), legendInfoOf(find() ?? handle)) }));
     };
@@ -767,7 +776,11 @@ export interface CellStateContext {
     /** The cell's LIVE chart. */
     chart: Vela;
     /** Add a script indicator to THIS cell through the shell (see {@link WidgetContext.addIndicator}). */
-    addIndicator(entry: ExternalIndicatorEntry): void;
+    addIndicator(entry: ExternalIndicatorEntry): IndicatorHandle | null | void;
+    /** Update a previously added script indicator in place (hot-swap code via `handle.updateCode`). */
+    updateIndicator?(id: string, entry: ExternalIndicatorEntry): Promise<CodeUpdateResult>;
+    /** Whether a script indicator with `id` is currently live on the active chart. */
+    hasIndicator?(id: string): boolean;
     /** Add a native indicator to THIS cell through the shell. */
     addNativeIndicator(type: string): void;
 }

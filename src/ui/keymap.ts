@@ -105,11 +105,12 @@ function parseChord(spec: string, mac: boolean): Chord {
  * (`KeyZ` → `z`), so shortcuts keep working on Cyrillic, Greek, Arabic or Hebrew layouts.
  * A Latin layout keeps its own letters (AZERTY's Z stays `z` wherever it sits).
  */
-export function chordKeyOf(ev: Pick<KeyboardEvent, 'key' | 'code'>): string {
+export function chordKeyOf(ev: Pick<KeyboardEvent, 'key' | 'code'> & Partial<Pick<KeyboardEvent, 'altKey'>>): string {
     const key = String(ev.key ?? '').toLowerCase();
-    if (key.length !== 1 || /^[a-z0-9]$/.test(key) || !/\p{L}/u.test(key)) return key;
+    if (/^[a-z0-9]$/.test(key)) return key;
     const m = /^Key([A-Z])$|^Digit([0-9])$/.exec(ev.code ?? '');
-    return m ? (m[1] ?? m[2]!).toLowerCase() : key;
+    if (m && (ev.altKey || /\p{L}/u.test(key))) return (m[1] ?? m[2]!).toLowerCase();
+    return key;
 }
 
 function eventMatches(ev: KeyboardEvent, c: Chord): boolean {

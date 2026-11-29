@@ -40,7 +40,7 @@ export { lowerTimeframeTicks, barsToTicks } from './core/replayTicks';
 // Native indicators (core-computed, no scripting engine) — register a type, then chart.addNativeIndicator(type)
 export { registerNativeIndicator, unregisterNativeIndicator, getNativeIndicator, nativeIndicatorTypes, nativeIndicatorDescriptors } from './core/native-indicators';
 export type { NativeIndicator, NativeIndicatorContext, NativeIndicatorDescriptor, NativeIndicatorInfo, NativeIndicatorOutput } from './core/native-indicators';
-export { DARK_THEME, LIGHT_THEME, resolveTheme, registerTheme, registeredThemes, type RegisteredTheme } from './core/theme';
+export { DARK_THEME, LIGHT_THEME, BLACK_THEME, DEFAULT_THEME_CONTRAST, clampThemeContrast, applyThemeContrast, resolveTheme, registerTheme, registeredThemes, themeIdOf, type RegisteredTheme } from './core/theme';
 export {
     createTheme,
     checkTheme,
@@ -134,6 +134,7 @@ export type {
     ChartExportPayload,
     ChartExportSeriesColumn,
     DrawingActionView,
+    PriceAlertView,
     DataWindowGroup,
     DataWindowRow,
     DataWindowOHLC,
@@ -162,8 +163,14 @@ export type { VisibleRangePreset } from './core/visible-range';
 
 // Scripting engines & community scripts
 export { PineScriptEngine, parsePineScript } from './core/engine/pine-engine';
+export { TsScriptEngine, transpileTsToJs } from './core/engine/ts-engine';
 export { COMMUNITY_SCRIPTS, COMMUNITY_INDICATORS, type CommunityScript } from './core/engine/community-scripts';
 export { PineEditor, type PineEditorOptions, type PineEditorDeps } from './widget/pine-editor';
+export { registerPineEditorPanel } from './widget/pine-editor-panel';
+export { registerWatchlistPanel } from './widget/watchlist';
+export { registerNewsPanel } from './widget/news';
+export { registerEventsPanel } from './widget/events';
+export { listMyScripts, saveMyScript, deleteMyScript, onMyScriptsChange, type SavedScript, type SavedScriptLanguage } from './widget/my-scripts';
 export { BarReplayBar, type BarReplayBarDeps } from './widget/bar-replay';
 
 // The plugin SDK surface (also available as the `vela/plugin` subpath).

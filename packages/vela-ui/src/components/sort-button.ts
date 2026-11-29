@@ -16,7 +16,7 @@ import { nextUid } from '../lib/zag';
 export const sortButtonDef = defineComponent({
     name: 'sort-button',
     parts: ['root', 'icon', 'state'],
-    settings: { radius: t.radius.sm },
+    settings: { radius: t.radius.md },
 });
 
 export const sortButtonVariants = variants({ align: ['start', 'end'] });
@@ -76,7 +76,9 @@ const injectStyles = defineStyles(
                 white-space: nowrap;
                 cursor: pointer;
                 user-select: none;
-                transition: color ${t.dur.fast} ease;
+                transition:
+                    color ${t.dur.fast} ease,
+                    transform ${t.dur.fast} ${t.ease};
 
                 &[data-align='end'] {
                     justify-content: flex-end;
@@ -89,6 +91,9 @@ const injectStyles = defineStyles(
                 &:focus-visible {
                     outline: 2px solid ${t.focus};
                     outline-offset: 1px;
+                }
+                &:not(:disabled):active {
+                    transform: scale(0.95);
                 }
                 &:not(:disabled):hover,
                 &[data-direction] {

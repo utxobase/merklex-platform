@@ -11,7 +11,7 @@ import type { DataProvider } from '../core/ports/DataProvider';
 import type { ScriptingEngine } from '../core/ports/ScriptingEngine';
 import type { VelaTheme, NativeBackend, VelaOptions } from '../core/options';
 import type { VelaShellOptions } from '../widget/shell-options';
-import { resolveTheme } from '../core/theme';
+import { applyThemeContrast, clampThemeContrast, DEFAULT_THEME_CONTRAST, registeredThemes, resolveTheme, themeIdOf } from '../core/theme';
 import { TypedEventBus } from '../core/events/EventBus';
 import { MultiProviderFeed } from '../data/MultiProviderFeed';
 import { sharedBarStore } from '../data/BarStore';
@@ -26,10 +26,13 @@ import type { LocaleChangedEvent, LocalizationOptions, MessageArgs, MessageLike,
 import { msg } from '../core/i18n/message';
 import { eventTimeText, sliceGraphemes, textOf } from '../core/i18n/text';
 import { Topbar, priceStyleLabel, priceStyleIcon } from '../widget/topbar';
+import { WorkspaceTabs } from '../widget/workspace-tabs';
+import { LoginPanel, type LoginAccount } from '../widget/login-panel';
 import { BarReplayBar } from '../widget/bar-replay';
 import { Bottombar, RANGE_PRESETS } from '../widget/bottombar';
 import { SecondClock } from '../core/util/wall-clock';
 import { PineEditor } from '../widget/pine-editor';
+import { openIndicatorInPinePanel } from '../widget/pine-editor-panel';
 import { PineScriptEngine } from '../core/engine/pine-engine';
 import { ObjectTree, OBJECT_TREE_TITLE } from '../widget/object-tree';
 import { DataWindow, DATA_WINDOW_TITLE } from '../widget/data-window';
@@ -37,15 +40,33 @@ import type { ScriptRun } from '../core/script-run';
 import { PanelDock } from '../widget/panel-dock';
 import { SymbolPicker } from '../widget/symbol-picker';
 import { IndicatorPicker } from '../widget/indicator-picker';
+import { listMyScripts, deleteMyScript, onMyScriptsChange } from '../widget/my-scripts';
+import {
+    listSavedLayouts,
+    getActiveSavedLayoutId,
+    setActiveSavedLayoutId,
+    getSavedLayout,
+    saveNamedLayout,
+    renameSavedLayout,
+    deleteSavedLayout,
+    onSavedLayoutsChange,
+    type SavedChartLayout,
+} from '../widget/saved-layouts';
+import {
+    listPriceAlerts,
+    deletePriceAlert,
+    isPriceAlertSoundEnabled,
+    setPriceAlertSoundEnabled,
+} from '../widget/price-alerts';
 import { TimeframeQuick } from '../widget/timeframe-quick';
 import { ShortcutsHelp } from '../widget/shortcuts-help';
 import { Toast } from '../widget/toast';
 import { Glider, ZOOM_IN, ZOOM_OUT, PAN_FAST } from '../widget/glide';
 import { toolShortcutHints } from '../widget/tool-shortcuts';
-import { drawingActionsProviderFor, legendActionsProviderFor, legendCalloutsProviderFor, mobilePlacement, statePersistenceHandlers, topbarActionOverride, widgetActions, widgetAttachments, type DockedStrip, type DockStripOptions, type FullscreenControl, type PanelDockView, type TopbarItems, type WidgetActionDescriptor } from '../widget/contributions';
+import { drawingActionsProviderFor, legendActionsProviderFor, legendCalloutsProviderFor, mobilePlacement, statePersistenceHandlers, topbarActionOverride, widgetActions, widgetAttachments, type DockedStrip, type DockStripOptions, type FullscreenControl, type LegendActionDescriptor, type LegendIndicatorInfo, type PanelDockView, type TopbarItems, type WidgetActionDescriptor } from '../widget/contributions';
 import { resolveTopbarComposition, topbarHas, TOPBAR_BUILTIN_IDS, type ResolvedTopbarComposition } from '../widget/topbar-composition';
 import { LayoutModeController, type LayoutMode } from '../widget/layout-mode';
-import { Sidebar, sidebarActions, sidebarControl } from '../widget/sidebar';
+import { DEFAULT_SIDEBAR_EVEN_COLOR, DEFAULT_SIDEBAR_ODD_COLOR, Sidebar, sidebarActions, sidebarControl } from '../widget/sidebar';
 import { shellDefaults } from '../widget/shell-defaults';
 import { MobileBar } from '../widget/mobile-bar';
 import { TimeframeDrawer } from '../widget/timeframe-drawer';
@@ -179,7 +200,7 @@ export interface WorkspaceEventMap extends Record<string, unknown> {
 }
 
 const DEFAULT_TIMEFRAMES = ['1', '5', '15', '30', '60', '240', 'D', 'W', 'M'];
-const GAP_PX = 2; // grid gap — the visible seam between cells (splitter strips center on it)
+const GAP_PX = 4; // grid gap — visible sculpted seam between rounded cells (splitter strips center on it)
 const POOL_CAP = 16; // dormant slot states kept across layout shrinks
 const TIME_AXIS_H = 22; // px the renderer reserves for a time axis (mirrors NativeRenderer's)
 const ALERT_CAP = 50;
@@ -199,29 +220,30 @@ const CSS = css`@layer vela.chrome {
    the drawing toolbar from under the topbar to the foot, the edge from top to foot. Every
    known child is placed explicitly, so one hidden by CSS (the topbar on mobile) never
    shifts the others. */
-.vela-workspace[data-vela-regions] { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-rows: auto minmax(0, 1fr) auto auto auto auto; }
-[data-vela-regions] > .vela-widget-topbar { grid-area: 1 / 1 / 2 / 3; }
-[data-vela-regions] > .vela-ws-toolbar { grid-area: 2 / 1 / 6 / 2; display: flex; min-height: 0; }
-[data-vela-regions] > .vela-ws-main { grid-area: 2 / 2; }
-[data-vela-regions] > .vela-ws-strips { grid-area: 3 / 2; }
-[data-vela-regions] > .vela-widget-bottombar { grid-area: 4 / 2; }
-[data-vela-regions] > .vela-ws-strips-below { grid-area: 5 / 2; }
-[data-vela-regions] > .vela-mobilebar { grid-area: 6 / 1 / 7 / -1; }
-[data-vela-regions] > .vela-ws-column { grid-area: 1 / 3 / 6 / 4; position: relative; display: flex; min-height: 0; }
-[data-vela-regions] > .vela-ws-edge { grid-area: 1 / 4 / 6 / 5; position: relative; display: flex; min-height: 0; }
+.vela-workspace[data-vela-regions] { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-rows: auto auto minmax(0, 1fr) auto auto auto auto; }
+[data-vela-regions] > .vela-ws-tabs { grid-area: 1 / 1 / 2 / -1; }
+[data-vela-regions] > .vela-widget-topbar { grid-area: 2 / 1 / 3 / 3; }
+[data-vela-regions] > .vela-ws-toolbar { grid-area: 3 / 1 / 7 / 2; display: flex; min-height: 0; }
+[data-vela-regions] > .vela-ws-main { grid-area: 3 / 2; }
+[data-vela-regions] > .vela-ws-strips { grid-area: 4 / 2; }
+[data-vela-regions] > .vela-widget-bottombar { grid-area: 5 / 2; }
+[data-vela-regions] > .vela-ws-strips-below { grid-area: 6 / 2; }
+[data-vela-regions] > .vela-mobilebar { grid-area: 7 / 1 / 8 / -1; }
+[data-vela-regions] > .vela-ws-column { grid-area: 2 / 3 / 7 / 4; position: relative; display: flex; min-height: 0; }
+[data-vela-regions] > .vela-ws-edge { grid-area: 2 / 4 / 7 / 5; position: relative; display: flex; min-height: 0; }
 /* The sidebar hosts the panel toggles on the desktop layout; the topbar's group steps aside. */
 .vela-workspace[data-vela-sidebar]:not([data-layout='mobile']) .vela-widget-panels { display: none; }
 /* Covering, the strip takes the area (the chart column and the drawing toolbar) whatever
    height it set itself while docked. */
-[data-vela-regions] > [data-vela-cover] { grid-area: 1 / 1 / 5 / 3; z-index: 30; min-height: 0; min-width: 0; height: auto !important; max-height: none !important; align-self: stretch; }
+[data-vela-regions] > [data-vela-cover] { grid-area: 2 / 1 / 6 / 3; z-index: 30; min-height: 0; min-width: 0; height: auto !important; max-height: none !important; align-self: stretch; }
 /* Maximized, a column panel covers the chart column with it. */
 [data-vela-regions] > .vela-ws-column:has(> .vela-panel[data-maximized]) { grid-column: 1 / 4; z-index: 26; }
 /* Mobile: a column panel covers the chart area like any panel, above the bottom bar; the
    region lets the pointer through while it holds no open panel. */
-[data-layout='mobile'][data-vela-regions] > .vela-ws-column { grid-area: 1 / 1 / 6 / -1; z-index: 25; pointer-events: none; }
+[data-layout='mobile'][data-vela-regions] > .vela-ws-column { grid-area: 2 / 1 / 7 / -1; z-index: 25; pointer-events: none; }
 [data-layout='mobile'][data-vela-regions] > .vela-ws-column > .vela-panel { pointer-events: auto; }
-.vela-ws-grid { position: relative; flex: 1 1 auto; min-width: 0; display: grid; gap: ${GAP_PX}px; background: ${t.border.soft}; }
-.vela-cell { background: ${t.bg}; position: relative; }
+.vela-ws-grid { position: relative; flex: 1 1 auto; min-width: 0; display: grid; gap: ${GAP_PX}px; background: ${t.surface.sunken}; border-radius: ${t.radius.md}; overflow: hidden; }
+.vela-cell { background: ${t.bg}; position: relative; border-radius: ${t.radius.md}; overflow: hidden; outline: 1px solid ${t.border.faint}; outline-offset: -1px; }
 /* Active-cell highlight: an overlay ring ABOVE the chart's own canvas stack (a plain
    outline on the cell is painted under them) — inert to the pointer. Scoped to
    multi-cell grids ([data-multi]): a single-cell layout always has an active cell,
@@ -230,16 +252,18 @@ const CSS = css`@layer vela.chrome {
     content: '';
     position: absolute;
     inset: 0;
-    border: 2px solid ${t.fg.bright};
+    border: 1.5px solid ${t.fg.bright};
+    border-radius: ${t.radius.md};
     pointer-events: none;
     z-index: 10;
 }
 /* Splitter hover mirrors the in-chart pane separator hover (CrosshairRenderer):
-   a soft band over the whole grab target + a solid 2px line on the seam center. */
+   a soft band over the whole grab target + a rounded 2px indicator on the seam center. */
+.vela-ws-splitter { border-radius: 999px; transition: background ${t.dur.fast} ${t.ease}; }
 .vela-ws-splitter:hover { background: ${t.separatorHover.band}; }
-.vela-ws-splitter:hover::after { content: ''; position: absolute; background: ${t.separatorHover.line}; }
-.vela-ws-splitter[data-axis='cols']:hover::after { inset-inline-start: calc(50% - 1px); top: 0; width: 2px; height: 100%; }
-.vela-ws-splitter[data-axis='rows']:hover::after { top: calc(50% - 1px); inset-inline-start: 0; height: 2px; width: 100%; }
+.vela-ws-splitter:hover::after { content: ''; position: absolute; background: ${t.separatorHover.line}; border-radius: 999px; }
+.vela-ws-splitter[data-axis='cols']:hover::after { inset-inline-start: calc(50% - 1px); top: 2px; width: 2px; height: calc(100% - 4px); }
+.vela-ws-splitter[data-axis='rows']:hover::after { top: calc(50% - 1px); inset-inline-start: 2px; height: 2px; width: calc(100% - 4px); }
 /* Mobile: the docked drawing-toolbar column would eat a phone-width grid — the shell's
    drawings drawer + on-chart pill replace it (same policy as the widget's in-chart bar). */
 [data-layout='mobile'] .vela-ws-toolbar { display: none; }
@@ -249,6 +273,7 @@ const CSS = css`@layer vela.chrome {
 .vela-ws-grid[data-maximized='1'] .vela-cell[data-active='1']::after { display: none; }
 /* Full screen: the charts take the whole shell. The bars are hidden rather than removed, so
    leaving shows them exactly as they were. */
+.vela-workspace[data-fullscreen] > .vela-ws-tabs,
 .vela-workspace[data-fullscreen] > .vela-widget-topbar,
 .vela-workspace[data-fullscreen] > .vela-widget-bottombar,
 .vela-workspace[data-fullscreen] .vela-ws-toolbar,
@@ -260,6 +285,7 @@ const CSS = css`@layer vela.chrome {
     position: absolute;
     inset: 0;
     border: 2px dashed ${t.fg.bright};
+    border-radius: ${t.radius.md};
     background: ${t.separatorHover.band};
     pointer-events: none;
     z-index: 11;
@@ -269,6 +295,7 @@ const CSS = css`@layer vela.chrome {
 
 /** Grid glyph for the topbar layout dropdown (stroke follows the button color). */
 registerIcon('layout', svg16('<rect x="1.5" y="1.5" width="13" height="13" rx="1.5"/><path d="M8 1.5v13M1.5 8h13"/>'));
+registerIcon('source-code', svg16('<path d="M6 3C4.8 3 4.3 3.6 4.3 4.8v1.7c0 .8-.5 1.3-1.3 1.5.8.2 1.3.7 1.3 1.5v1.7c0 1.2.5 1.8 1.7 1.8M10 3c1.2 0 1.7.6 1.7 1.8v1.7c0 .8.5 1.3 1.3 1.5-.8.2-1.3.7-1.3 1.5v1.7c0 1.2-.5 1.8-1.7 1.8"/>'));
 
 /**
  * The cell identities the `cells` option declares, in DECLARATION order — a cell's
@@ -292,11 +319,25 @@ const TEXT = {
     syncInterval: msg('workspace.sync.interval', 'Interval'),
     syncCrosshair: msg('workspace.sync.crosshair', 'Crosshair'),
     syncStyle: msg('workspace.sync.style', 'Style'),
+    syncIndicators: msg('workspace.sync.indicators', 'Indicators'),
+    openLegendSource: msg('chart.legend.openSource', 'Source code'),
     alert: msg('workspace.alerts.untitled', 'Alert'),
     alertToastDescription: msg('workspace.alerts.toastUntitled', '{source} — {message}'),
     alertRow: msg('workspace.alerts.row', '{source} · {time} · {title}: {message}'),
     alertDrawerTitle: msg('workspace.alerts.drawerTitle', '{source} · {title}'),
     noAlerts: msg('workspace.alerts.none', 'No alerts yet'),
+    pickPriceAlert: msg('workspace.alerts.pickPrice', 'Pick price alert on canvas'),
+    deletePriceAlertRow: msg('workspace.alerts.deletePriceRow', 'Delete alert · {price}'),
+    savedTitle: msg('workspace.save.title', 'Saved'),
+    savedDescription: msg('workspace.save.description', 'Chart changes and {count, plural, one {# indicator} other {# indicators}} saved.'),
+    savedNamedDescription: msg('workspace.save.namedDescription', 'Saved "{name}" with chart changes and {count, plural, one {# indicator} other {# indicators}}.'),
+    layoutSaved: msg('workspace.save.layoutSaved', 'Saved layout "{name}"'),
+    layoutLoaded: msg('workspace.save.layoutLoaded', 'Loaded layout "{name}"'),
+    layoutUpdated: msg('workspace.save.layoutUpdated', 'Updated layout "{name}"'),
+    layoutSummaryBase: msg('workspace.save.layoutSummaryBase', '{symbol} · {timeframe}'),
+    layoutSummaryCharts: msg('workspace.save.layoutSummaryCharts', '{count} charts'),
+    layoutSummaryDrawings: msg('workspace.save.layoutSummaryDrawings', '{count, plural, one {# drawing} other {# drawings}}'),
+    layoutSummaryIndicators: msg('workspace.save.layoutSummaryIndicators', '{count, plural, one {# indicator} other {# indicators}}'),
     exportNoData: msg('workspace.export.noData', 'No chart data to export'),
     exportSuccess: msg('workspace.export.success', 'Exported {symbol} ({format})'),
     screenshot: msg('workspace.keys.screenshot', 'Download a screenshot of the layout'),
@@ -315,12 +356,26 @@ const TEXT = {
     panLeft: msg('workspace.keys.panLeft', 'Pan toward history'),
     panRight: msg('workspace.keys.panRight', 'Pan toward now'),
     openIndicators: msg('workspace.keys.openIndicators', 'Open the indicator picker'),
+    openSymbolSearch: msg('workspace.keys.openSymbolSearch', 'Open symbol search'),
+    addPriceAlertKey: msg('workspace.keys.addPriceAlert', 'Place price alert on chart'),
+    toggleReplay: msg('workspace.keys.toggleReplay', 'Toggle bar replay'),
+    toggleMagnet: msg('workspace.keys.toggleMagnet', 'Toggle drawing magnet'),
+    toggleWatchlist: msg('workspace.keys.toggleWatchlist', 'Toggle Watchlist panel'),
+    togglePineEditor: msg('workspace.keys.togglePineEditor', 'Toggle Pine Editor'),
+    toggleNews: msg('workspace.keys.toggleNews', 'Toggle Market News panel'),
+    toggleEvents: msg('workspace.keys.toggleEvents', 'Toggle Events panel'),
+    saveWorkspace: msg('workspace.keys.saveWorkspace', 'Save workspace state'),
+    newTab: msg('workspace.keys.newTab', 'Open new layout tab'),
     showShortcuts: msg('workspace.keys.showShortcuts', 'Show this shortcuts panel'),
     categoryChart: msg('workspace.keys.category.chart', 'Chart'),
     categoryDrawings: msg('workspace.keys.category.drawings', 'Drawings'),
     categoryEdit: msg('workspace.keys.category.edit', 'Edit'),
     categoryIndicators: msg('workspace.keys.category.indicators', 'Indicators'),
+    categoryPanels: msg('workspace.keys.category.panels', 'Panels'),
     categoryHelp: msg('workspace.keys.category.help', 'Help'),
+    soundAlertsOn: msg('workspace.alerts.soundOn', 'Alert sound: On'),
+    soundAlertsOff: msg('workspace.alerts.soundOff', 'Alert sound: Off'),
+    myScripts: msg('workspace.indicatorPicker.myScripts', 'My Scripts'),
 };
 
 /** Characters an alert keeps in the bell's menu. */
@@ -413,6 +468,8 @@ export class VelaWorkspace {
     /** How many drawings each cell has selected: Esc clears a selection first. */
     private readonly drawingSelections = new WeakMap<ChartCell, number>();
     private cellBackend: NativeBackend = 'auto';
+    private themeContrast = DEFAULT_THEME_CONTRAST;
+    private themeSync = false;
     /** `layout: false` — the grid is pinned to the one-cell layout, the layout picker
      *  and sync switches never render, and `setLayout` no-ops. */
     private readonly monoLayout: boolean;
@@ -437,6 +494,7 @@ export class VelaWorkspace {
     private readonly symbolPicker: SymbolPicker;
     /** Null when the host disabled it (`indicatorPicker: false`). */
     private readonly indicatorPicker: IndicatorPicker | null;
+    private readonly myScriptsOff: () => void;
     private readonly tfQuick: TimeframeQuick;
     private shortcutsHelp: ShortcutsHelp | null = null;
     private readonly toastHost: Toast;
@@ -462,6 +520,8 @@ export class VelaWorkspace {
     private toolDefsBusy = false;
     /** Favorite timeframes — the shared topbar's quick-switch chips, one set for the grid. */
     private tfFavs: string[] = [];
+    /** Favorite price styles — a workspace preference persisted with the other chrome choices. */
+    private styleFavs: string[] = [];
     /** Live sync configuration (mutable copy of the option). */
     private readonly syncOpts: SyncOptions = {};
     // ── persistence (state surface + adapter plumbing) ──
@@ -483,6 +543,12 @@ export class VelaWorkspace {
         this.flushPendingState();
         this.persistNow();
     };
+    private readonly onVisibilityChange = (): void => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+            this.flushPendingState();
+        }
+    };
+    private savedLayoutsOff: () => void = () => undefined;
     /** Re-entrance guard around one propagation tick: followers' synchronous echoes
      *  (their setVisibleRange re-emits viewport:changed) must not re-propagate. */
     private syncBusy = false;
@@ -493,6 +559,10 @@ export class VelaWorkspace {
      *  `onConfigChanged` in the same tick, and a state restore applies per-cell
      *  configs that legitimately differ — neither must propagate. */
     private styleSyncBusy = false;
+    /** Same guard for the indicators link: follower convergence events must not echo back. */
+    private indicatorSyncBusy = false;
+    /** Newly spawned cells from a layout change waiting to adopt a peer's visible range once bars load. */
+    private readonly pendingViewportAlign = new Map<string, string>();
     /** LINKED drawings (the drawings sync): one map per synced set (cellId → that
      *  cell's drawing id), reachable from every member under its {@link drawingLinkKey}
      *  — any member finds its peers to push edits/removals onto. A key names the MARKET
@@ -528,6 +598,10 @@ export class VelaWorkspace {
     /** Bell retention — `alertCap` option, default {@link ALERT_CAP}. */
     private readonly alertCap: number;
     private alertsMenu: DropdownMenu | null = null;
+    private loginPanel: LoginPanel | null = null;
+    private authOff: (() => void) | null = null;
+    private tabBar: WorkspaceTabs | null = null;
+    private tabSwitching = false;
     /** Built-in topbar items a plugin hid at runtime (`ctx.topbar`). */
     private readonly topbarHidden = new Set<string>();
     private readonly topbarItems: TopbarItems = {
@@ -537,6 +611,10 @@ export class VelaWorkspace {
     private dockView: PanelDockView | null = null;
     /** The right-edge toolbar (`sidebar` option), or null when the shell has none. */
     private sidebar: Sidebar | null = null;
+    private sidebarColors: { odd: string; even: string } = {
+        odd: DEFAULT_SIDEBAR_ODD_COLOR,
+        even: DEFAULT_SIDEBAR_EVEN_COLOR,
+    };
     /** The drawing toolbar's host: in the main row, until the shell lays out as a grid. */
     private toolbarHost: HTMLElement | null = null;
     private mainEl: HTMLElement | null = null;
@@ -634,11 +712,24 @@ export class VelaWorkspace {
                     if (!this.destroyed && r) this.applyState(decodeState(r));
                 });
             }
-            if (typeof window !== 'undefined') window.addEventListener('beforeunload', this.onUnload);
+            if (typeof window !== 'undefined') {
+                window.addEventListener('beforeunload', this.onUnload);
+                window.addEventListener('pagehide', this.onUnload);
+            }
+            if (typeof document !== 'undefined') {
+                document.addEventListener('visibilitychange', this.onVisibilityChange);
+            }
         }
         this.timezone = boot?.timezone ?? opts.timezone ?? 'Etc/UTC';
         if (boot?.favorites) this.favs = [...boot.favorites];
         if (boot?.timeframeFavorites) this.tfFavs = [...boot.timeframeFavorites];
+        if (boot?.priceStyleFavorites) this.styleFavs = [...boot.priceStyleFavorites];
+        if (boot?.sidebarColors) {
+            this.sidebarColors = {
+                odd: boot.sidebarColors.odd ?? DEFAULT_SIDEBAR_ODD_COLOR,
+                even: boot.sidebarColors.even ?? DEFAULT_SIDEBAR_EVEN_COLOR,
+            };
+        }
         if (boot?.drawingTools) this.adoptDrawingTools(boot.drawingTools);
         const sync = boot?.sync ?? opts.sync;
         for (const kind of SYNC_KINDS) this.applySyncSetting(kind, sync?.[kind]);
@@ -656,6 +747,8 @@ export class VelaWorkspace {
         this.screenshotOverride = topbarActionOverride('screenshot');
         if (boot?.trackSizes) for (const [id, ts] of Object.entries(boot.trackSizes)) this.trackSizes.set(id, ts);
         if (boot?.ext) this.extState = { ...boot.ext }; // global handlers restore at the end of construction
+        if (typeof boot?.ext?.['vela.theme'] === 'string') this.opts.theme = boot.ext['vela.theme'];
+        if (typeof boot?.ext?.['vela.themeContrast'] === 'number') this.themeContrast = clampThemeContrast(boot.ext['vela.themeContrast']);
         if (boot?.charts) for (const { id, ...cs } of boot.charts) this.pool.set(id, cs);
         // Identity ↔ slot mapping: the persisted document's chart order wins (it IS the
         // saved arrangement); a fresh boot takes the `cells` declaration order.
@@ -666,7 +759,7 @@ export class VelaWorkspace {
         injectChromeStyles(STYLE_ID, CSS, doc);
         this.root = doc.createElement('div');
         this.root.className = 'vela-workspace';
-        ensureUIHost(this.root, resolveTheme(opts.theme));
+        ensureUIHost(this.root, this.resolvedTheme());
         this.applyRootAttributes();
 
         // ONE shared feed: providers registered once; every cell's `chart.data` operates
@@ -680,9 +773,15 @@ export class VelaWorkspace {
         this.symbolPicker = new SymbolPicker({
             host: this.root,
             i18n: this.localeState,
+            activeSymbol: () => (this.activeId ? this.cellsById.get(this.activeId)?.symbol : undefined),
             // Row icons come from each descriptor's OWNING provider (resolveSymbolIcon).
             iconFor: (d) => this.feed.symbolIconOf(d),
-            onSelect: (ticker) => this.active.setSymbol(ticker),
+            onSelect: (ticker) => {
+                this.active.setSymbol(ticker);
+                if (this.activeId && !this.tabSwitching) {
+                    this.tabBar?.syncActiveSummary(this.def.id, this.activeId, this.active.symbol || ticker);
+                }
+            },
             onOpenChange: (open) => {
                 // In-chart dialogs (indicator inputs, chart settings) live inside a cell's
                 // chart container, so opening the search from the topbar never hits their
@@ -703,12 +802,33 @@ export class VelaWorkspace {
                 ? new IndicatorPicker({
                       host: this.root,
                       i18n: this.localeState,
-                      library: () => this.active.libraryRows(),
+                      library: () => [
+                          ...this.active.libraryRows(),
+                          ...listMyScripts()
+                              .filter((s) => s.language === 'pine')
+                              .map((s) => ({
+                                  name: s.name,
+                                  language: s.language,
+                                  category: this.t(TEXT.myScripts),
+                                  removable: true,
+                              })),
+                      ],
                       onChart: () => this.active.onChartRows(),
                       onAdd: (i) => {
-                          if (this.active.addFromLibrary(i)) this.indicatorPicker?.close();
+                          const baseLen = this.active.libraryRows().length;
+                          if (i < baseLen) {
+                              if (this.active.addFromLibrary(i)) this.indicatorPicker?.close();
+                              return;
+                          }
+                          const saved = listMyScripts().filter((s) => s.language === 'pine')[i - baseLen];
+                          if (saved) this.active.addExternalIndicator({ name: saved.name, script: saved.script, language: saved.language });
                       },
                       onRemove: (i) => this.active.removeFromChart(i),
+                      onRemoveLibrary: (i) => {
+                          const baseLen = this.active.libraryRows().length;
+                          const saved = listMyScripts().filter((s) => s.language === 'pine')[i - baseLen];
+                          if (saved) deleteMyScript(saved.id);
+                      },
                       onOpenChange: (open) => {
                           // Same rule as the symbol search: the renderer's in-chart dialogs never see
                           // an outside-dismiss from a topbar dialog — close them on every cell.
@@ -717,6 +837,8 @@ export class VelaWorkspace {
                       },
                   })
                 : null;
+        this.myScriptsOff = onMyScriptsChange(() => this.indicatorPicker?.sync());
+        this.savedLayoutsOff = onSavedLayoutsChange(() => this.topbar?.refreshSavedLayouts(), this.layoutScope());
         const picker = this.indicatorPicker;
         this.tfQuick = new TimeframeQuick({
             host: this.root,
@@ -724,6 +846,28 @@ export class VelaWorkspace {
             onApply: (tf) => this.setActiveTimeframe(tf),
             onOpenChange: (open) => this.trackDialog(open),
         });
+
+        // ── browser-style tabs (optional via `tabs: false`) ──
+        if (opts.tabs !== false) {
+            this.tabBar = new WorkspaceTabs({
+                host: this.root,
+                monoLayout: this.monoLayout,
+                i18n: this.localeState,
+                captureState: () => this.snapshotTabWorkspaceState(),
+                applyState: (state) => {
+                    this.tabSwitching = true;
+                    try {
+                        this.applyState(state);
+                    } finally {
+                        this.tabSwitching = false;
+                    }
+                },
+                activeSymbol: () => (this.activeId ? (this.cellsById.get(this.activeId)?.symbol ?? 'BTCUSDT') : 'BTCUSDT'),
+                onPickDifferentTicker: () => this.symbolPicker.open(),
+                onApplyLayout: (rows, cols) => this.setLayout(layoutForGrid(rows, cols)),
+                onTabsChange: () => this.markStateDirty(),
+            });
+        }
 
         // ── topbar (shared) — reflects the active cell; the layout dropdown reads the registry live ──
         this.topbar = new Topbar(this.root, {
@@ -740,14 +884,69 @@ export class VelaWorkspace {
             onExportClick: (format) => this.downloadChartData(format),
             onScreenshotClick: () => this.downloadScreenshot(),
             onFullscreenClick: () => this.toggleFullscreen(),
+            onLoginClick: (anchor) => this.openLoginPanel(anchor),
             onAlertsClick: (anchor) => this.openAlertsMenu(anchor),
+            onSaveClick: () => { void this.saveState(); },
+            savedLayouts: {
+                list: () =>
+                    listSavedLayouts(this.layoutScope()).map((item) => ({
+                        id: item.id,
+                        name: item.name,
+                        summary: this.formatSavedLayoutSummary(item),
+                        updatedAt: item.updatedAt,
+                    })),
+                activeId: () => getActiveSavedLayoutId(this.layoutScope()),
+                defaultName: () => {
+                    const cell = this.activeId ? this.cellsById.get(this.activeId) : undefined;
+                    const ticker = parseSymbol(cell?.symbol || 'BTCUSDT').ticker || 'Chart';
+                    const tf = cell?.timeframe ?? '60';
+                    return `${ticker} ${tf}`;
+                },
+                onSaveNew: (name) => {
+                    const state = this.getState();
+                    const created = saveNamedLayout({ name, state }, { asNew: true, scope: this.layoutScope() });
+                    this.persistNow();
+                    this.topbar.refreshSavedLayouts();
+                    this.toast(this.t(TEXT.layoutSaved, { name: created.name }), 'success');
+                },
+                onLoad: (id) => {
+                    const found = getSavedLayout(id, this.layoutScope());
+                    if (!found) return;
+                    setActiveSavedLayoutId(found.id, this.layoutScope());
+                    this.applyState(found.state);
+                    this.persistNow();
+                    this.topbar.refreshSavedLayouts();
+                    this.toast(this.t(TEXT.layoutLoaded, { name: found.name }), 'success');
+                },
+                onOverwrite: (id) => {
+                    const existing = getSavedLayout(id, this.layoutScope());
+                    if (!existing) return;
+                    const updated = saveNamedLayout({ id, name: existing.name, state: this.getState() }, { scope: this.layoutScope() });
+                    this.persistNow();
+                    this.topbar.refreshSavedLayouts();
+                    this.toast(this.t(TEXT.layoutUpdated, { name: updated.name }), 'success');
+                },
+                onRename: (id, name) => {
+                    renameSavedLayout(id, name, this.layoutScope());
+                    this.topbar.refreshSavedLayouts();
+                },
+                onDelete: (id) => {
+                    deleteSavedLayout(id, this.layoutScope());
+                    this.topbar.refreshSavedLayouts();
+                },
+            },
+            theme: themeIdOf(opts.theme),
+            onThemeChange: (theme) => this.setTheme(theme),
             timeframe: '60',
             timeframes: this.resolvedTimeframes(),
             timeframeFavorites: this.tfFavs,
+            priceStyleFavorites: this.styleFavs,
+            onCustomTimeframe: () => this.tfQuick.open(),
             priceStyle: 'candles',
             onTimeframe: (tf) => this.setActiveTimeframe(tf),
             onTimeframeFavorite: (tf, on) => this.setTimeframeFavorite(tf, on),
             onPriceStyle: (style) => this.active.setPriceStyle(style),
+            onPriceStyleFavorite: (style, on) => this.setPriceStyleFavorite(style, on),
             // Single-chart mode: no layout block at all — the topbar renders no layout
             // button and no sync switches (see TopbarOptions.layout).
             layout: this.monoLayout ? undefined : {
@@ -755,7 +954,10 @@ export class VelaWorkspace {
                 // The picker composes dynamic layouts on its grid canvas; registered
                 // presets the canvas cannot express (bespoke plugin areas) list as rows.
                 shape: () => layoutShape(this.def),
-                presets: () => layouts(this.localeState).filter((l) => layoutShape(l) === null).map((l) => ({ id: l.id, label: l.label })),
+                presets: () =>
+                    layouts(this.localeState)
+                        .filter((l) => layoutShape(l) === null)
+                        .map((l) => ({ id: l.id, label: l.label, glyph: layoutGlyph(l) })),
                 onSelectGrid: (rows, cols) => this.setLayout(layoutForGrid(rows, cols)),
                 onSelectPreset: (id) => this.setLayout(id),
                 // The SYNC switches reflect the simple all-cells form; flipping one
@@ -770,16 +972,6 @@ export class VelaWorkspace {
             },
             getContext: () => this.context(),
         });
-
-        this.barReplay = new BarReplayBar(
-            this.root,
-            {
-                replay: this.replay,
-                cells: () => this.cells().map((cell) => ({ id: cell.id, chart: cell.chart, host: cell.host })),
-                i18n: this.localeState,
-            },
-            (active) => this.topbar.setReplayActive(active),
-        );
 
         // ── main row: the shared drawing toolbar + the grid + the docked side panels ──
         const main = doc.createElement('div');
@@ -813,6 +1005,7 @@ export class VelaWorkspace {
                 i18n: this.localeState,
                 context: () => this.context(),
             });
+            this.sidebar.setIconColors(this.sidebarColors);
             this.region('edge').appendChild(this.sidebar.el);
             this.root.setAttribute('data-vela-sidebar', '');
         }
@@ -846,10 +1039,30 @@ export class VelaWorkspace {
         if (boot?.panels) this.dock.applyState(boot.panels);
         this.root.appendChild(main);
         this.placeToolbar();
-        // Docked strips (`ctx.dockStrip`) — before the bottom bar, which appends itself next.
+        // Docked strips (`ctx.dockStrip` and fixed replay bar) — directly above the bottom bar.
         this.stripsEl = doc.createElement('div');
         this.stripsEl.className = 'vela-ws-strips';
         this.root.appendChild(this.stripsEl);
+        this.barReplay = new BarReplayBar(
+            this.root,
+            {
+                dockHost: this.stripsEl,
+                replay: this.replay,
+                cells: () => this.cells().map((cell) => ({ id: cell.id, chart: cell.chart, host: cell.host })),
+                onCells: (handler) => {
+                    const offs = [
+                        this.events.on('cell:created', ({ id }) => handler({ kind: 'created', id })),
+                        this.events.on('cell:destroyed', ({ id }) => handler({ kind: 'destroyed', id })),
+                        this.events.on('cell:active', ({ id }) => handler({ kind: 'active', id })),
+                    ];
+                    return () => {
+                        for (const off of offs) off();
+                    };
+                },
+                i18n: this.localeState,
+            },
+            (active) => this.topbar.setReplayActive(active),
+        );
         this.toastHost = new Toast(this.gridEl);
         this.toaster = createToaster({ host: this.gridEl, contained: true, i18n: this.localeState });
 
@@ -866,7 +1079,7 @@ export class VelaWorkspace {
         // legend row.
         const attribution = rendererDefaults().attribution;
         if (attribution !== false) {
-            const background = resolveTheme(opts.theme).background;
+            const background = this.resolvedTheme().background;
             const mark =
                 typeof attribution === 'string' && attribution.trim()
                     ? createCustomMark(doc, attribution, background)
@@ -888,7 +1101,7 @@ export class VelaWorkspace {
         this.drawToolbar = toolbarHost
             ? new DrawingToolbar(
                   toolbarHost,
-                  resolveTheme(opts.theme),
+                  this.resolvedTheme(),
                   (type) => {
                       this.active.chart.drawings.setTool(type);
                       this.refocusActive();
@@ -915,7 +1128,9 @@ export class VelaWorkspace {
                   },
                   {
                       dock: 'static',
+                      floatingHost: this.gridEl,
                       i18n: () => this.localeState,
+                      onReorderFavorites: (favorites) => this.active.chart.drawings.setFavorites(favorites as never[]),
                       // Drawings sync is a WORKSPACE link (same model as the layout
                       // dropdown's switches) — the bar only hosts its toggle.
                       onDrawingsSync: (on) => {
@@ -983,6 +1198,20 @@ export class VelaWorkspace {
 
         hostEl.appendChild(this.root);
 
+        if (opts.auth) {
+            const syncAuthAccount = (account: LoginAccount | null): void => {
+                if (this.destroyed) return;
+                this.topbar.setLoginAccount(account);
+                this.loginPanel?.setAccount(account);
+            };
+            if (opts.auth.getCurrentUser) {
+                void Promise.resolve(opts.auth.getCurrentUser()).then(syncAuthAccount, () => {});
+            }
+            if (opts.auth.onAuthStateChange) {
+                this.authOff = opts.auth.onAuthStateChange(syncAuthAccount);
+            }
+        }
+
         // Measured AFTER the root is in the DOM so the first evaluation sees a real width.
         this.layoutCtl = new LayoutModeController(this.root, opts.layoutMode ?? 'auto');
         this.layoutCtl.onChange((mode) => this.onLayoutModeChange(mode));
@@ -1038,6 +1267,7 @@ export class VelaWorkspace {
         // is fully built (cells live, attachments mounted). The async-adapter boot and
         // host `applyState` calls reach the same handlers through applyState.
         this.restoreGlobalExt();
+        this.tabBar?.init(this.snapshotTabWorkspaceState(), boot?.ext?.['vela.tabs']);
         // Built. From here a dirty mark means the USER changed something, and a teardown
         // is allowed to flush it; everything above was setup (see {@link booted}).
         this.booted = true;
@@ -1234,6 +1464,9 @@ export class VelaWorkspace {
         this.indicatorPicker?.relabel();
         this.tfQuick.relabel();
         this.topbar.relocalize();
+        this.tabBar?.relabel(this.localeState);
+        this.barReplay.relabel();
+        this.loginPanel?.setTranslator(this.localeState);
         this.bottombar?.relocalize();
         this.mobileBar?.relocalize();
         this.dock.relocalize();
@@ -1358,7 +1591,7 @@ export class VelaWorkspace {
         // registerLegendCallout / registerDrawingAction (or a callout's own state change)
         // appears there too.
         for (const cell of this.cells()) {
-            cell.chart.renderer.setLegendActions(legendActionsProviderFor(cell.chart, () => this.context()));
+            cell.chart.renderer.setLegendActions(legendActionsProviderFor(cell.chart, () => this.context(), this.legendBuiltinActionsForCell(cell.id)));
             cell.chart.renderer.setLegendCallouts(legendCalloutsProviderFor(cell.chart, () => this.context()));
             cell.chart.renderer.setDrawingActions(drawingActionsProviderFor(cell.chart, () => this.context()));
         }
@@ -1384,6 +1617,15 @@ export class VelaWorkspace {
      * custom flows on it (server snapshots, share links, templates).
      */
     getState(): WorkspaceState {
+        const state = this.snapshotTabWorkspaceState();
+        if (this.tabBar?.hasCustomDocument()) {
+            state.ext = { ...(state.ext ?? {}), 'vela.tabs': this.tabBar.serialize() };
+        }
+        return state;
+    }
+
+    /** Snapshot workspace state excluding nested tab container metadata (safe for per-tab storage). */
+    private snapshotTabWorkspaceState(): WorkspaceState {
         const byId = new Map<string, PooledCellState>();
         for (const [id, cs] of this.pool) byId.set(id, cs); // dormant slots
         for (const [id, cell] of this.cellsById) byId.set(id, cell.dehydrate()); // live slots win
@@ -1401,16 +1643,26 @@ export class VelaWorkspace {
         if (this.activeId) state.activeCellId = this.activeId;
         if (this.favs.length > 0) state.favorites = [...this.favs];
         if (this.tfFavs.length > 0) state.timeframeFavorites = [...this.tfFavs];
+        if (this.styleFavs.length > 0) state.priceStyleFavorites = [...this.styleFavs];
         const tools = this.drawingToolsState();
         if (tools) state.drawingTools = tools;
         if (this.trackSizes.size > 0) state.trackSizes = Object.fromEntries([...this.trackSizes].map(([k, v]) => [k, { ...v }]));
         const panels = this.dock.getState();
         if (panels) state.panels = panels;
+        if (this.sidebarColors.odd !== DEFAULT_SIDEBAR_ODD_COLOR || this.sidebarColors.even !== DEFAULT_SIDEBAR_EVEN_COLOR) {
+            state.sidebarColors = { ...this.sidebarColors };
+        }
         // Document-level third-party state: fresh global-handler snapshots merged OVER
         // the preserved entries (a key with no handler this session rides along; a
         // handler returning `undefined` withdraws its entry). Per-cell `ext` was
         // assembled by each cell's dehydrate above.
         const ext = { ...this.extState };
+        delete ext['vela.tabs'];
+        const activeTheme = themeIdOf(this.opts.theme);
+        if (activeTheme !== 'dark') ext['vela.theme'] = activeTheme;
+        else if ('vela.theme' in ext) delete ext['vela.theme'];
+        if (this.themeContrast !== DEFAULT_THEME_CONTRAST) ext['vela.themeContrast'] = this.themeContrast;
+        else if ('vela.themeContrast' in ext) delete ext['vela.themeContrast'];
         for (const h of statePersistenceHandlers('global')) {
             try {
                 const value = h.serialize(this.context());
@@ -1422,6 +1674,53 @@ export class VelaWorkspace {
         }
         this.extState = ext;
         if (Object.keys(ext).length > 0) state.ext = ext;
+        return state;
+    }
+
+    private layoutScope(): string {
+        return this.persistKey ?? (this.monoLayout ? 'vela-widget' : 'vela-workspace');
+    }
+
+    private formatSavedLayoutSummary(item: SavedChartLayout): string {
+        const parts = [this.t(TEXT.layoutSummaryBase, { symbol: item.meta.symbol, timeframe: item.meta.timeframe })];
+        if (item.meta.chartCount > 1) parts.push(this.t(TEXT.layoutSummaryCharts, { count: item.meta.chartCount }));
+        if (item.meta.drawingCount > 0) parts.push(this.t(TEXT.layoutSummaryDrawings, { count: item.meta.drawingCount }));
+        if (item.meta.indicatorCount > 0) parts.push(this.t(TEXT.layoutSummaryIndicators, { count: item.meta.indicatorCount }));
+        return parts.join(' · ');
+    }
+
+    /** Immediately save workspace layout, chart changes, and all loaded indicators to storage. */
+    saveState(): WorkspaceState {
+        if (this.stateTimer != null) {
+            clearTimeout(this.stateTimer);
+            this.stateTimer = null;
+        }
+        const state = this.getState();
+        const key = this.persistKey ?? 'vela-workspace';
+        try {
+            void this.storage.set(key, encodeState(state));
+        } catch {
+            /* best-effort storage write */
+        }
+        const scope = this.layoutScope();
+        const activeLayoutId = getActiveSavedLayoutId(scope);
+        let activeName: string | null = null;
+        if (activeLayoutId) {
+            const existing = getSavedLayout(activeLayoutId, scope);
+            if (existing) {
+                const updated = saveNamedLayout({ id: existing.id, name: existing.name, state }, { scope });
+                activeName = updated.name;
+                this.topbar.refreshSavedLayouts();
+            }
+        }
+        this.events.emit('state:changed', undefined);
+        const indicatorCount = this.cells().reduce((sum, cell) => sum + cell.chart.indicators().length, 0);
+        toast(this.t(TEXT.savedTitle), {
+            description: activeName
+                ? this.t(TEXT.savedNamedDescription, { name: activeName, count: indicatorCount })
+                : this.t(TEXT.savedDescription, { count: indicatorCount }),
+            icon: 'check',
+        });
         return state;
     }
 
@@ -1440,14 +1739,26 @@ export class VelaWorkspace {
         if (this.destroyed) return;
         const st = sanitizeState(state);
         if (!st) return;
+        if (typeof st.ext?.['vela.theme'] === 'string' || typeof st.ext?.['vela.themeContrast'] === 'number') {
+            this.themeContrast = typeof st.ext?.['vela.themeContrast'] === 'number' ? clampThemeContrast(st.ext['vela.themeContrast']) : DEFAULT_THEME_CONTRAST;
+            this.setTheme(typeof st.ext?.['vela.theme'] === 'string' ? st.ext['vela.theme'] : (this.opts.theme ?? 'dark'));
+        } else if (this.themeContrast !== DEFAULT_THEME_CONTRAST) {
+            this.setThemeContrast(DEFAULT_THEME_CONTRAST);
+        }
         if (st.favorites) this.favs = [...st.favorites]; // newborn cells inherit below (buildCells)
         if (st.drawingTools) this.adoptDrawingTools(st.drawingTools); // ditto; the active cell takes the magnet/stay mirrors
         if (st.timeframeFavorites) {
             this.tfFavs = [...st.timeframeFavorites];
             this.topbar.setTimeframeFavorites(this.tfFavs);
         }
+        if (st.priceStyleFavorites) {
+            this.styleFavs = [...st.priceStyleFavorites];
+            this.topbar.setPriceStyleFavorites(this.styleFavs);
+        }
         // Absent in documents written before the dock existed — those leave the column closed.
         this.dock.applyState(st.panels);
+        if (st.sidebarColors) this.setSidebarColors(st.sidebarColors);
+        else this.setSidebarColors({ odd: DEFAULT_SIDEBAR_ODD_COLOR, even: DEFAULT_SIDEBAR_EVEN_COLOR });
         for (const kind of SYNC_KINDS) this.applySyncSetting(kind, st.sync?.[kind]);
         this.trackSizes.clear();
         if (st.trackSizes) for (const [id, ts] of Object.entries(st.trackSizes)) this.trackSizes.set(id, ts);
@@ -1473,6 +1784,7 @@ export class VelaWorkspace {
             // Restored slots differ legitimately — with the style link on, an unguarded
             // rehydrate would smear each cell's restored config over its peers.
             this.styleSyncBusy = true;
+            this.indicatorSyncBusy = true;
             try {
                 for (const [i] of this.def.cells.entries()) {
                     const { id, ...cs } = st.charts[i]!;
@@ -1487,6 +1799,7 @@ export class VelaWorkspace {
                 }
             } finally {
                 this.styleSyncBusy = false;
+                this.indicatorSyncBusy = false;
             }
             this.relinkIdenticalDrawings();
             // AFTER the cells: each restored rendererConfig carries its own zone and the
@@ -1506,7 +1819,12 @@ export class VelaWorkspace {
             // Document-level third-party state converges to the document (absent = none);
             // per-cell `ext` was handled by each cell's rehydrate above.
             this.extState = { ...(st.ext ?? {}) };
+            delete this.extState['vela.tabs'];
             this.restoreGlobalExt();
+            if (!this.tabSwitching) {
+                if (st.ext?.['vela.tabs']) this.tabBar?.restore(st.ext['vela.tabs'], this.snapshotTabWorkspaceState());
+                else this.tabBar?.syncActive(this.snapshotTabWorkspaceState());
+            }
             this.markStateDirty();
             return;
         }
@@ -1543,7 +1861,12 @@ export class VelaWorkspace {
         // Same convergence as the in-place branch; the rebuilt cells already ran their
         // own cell-scope restores (buildCells → restorePersistedExt).
         this.extState = { ...(st.ext ?? {}) };
+        delete this.extState['vela.tabs'];
         this.restoreGlobalExt();
+        if (!this.tabSwitching) {
+            if (st.ext?.['vela.tabs']) this.tabBar?.restore(st.ext['vela.tabs'], this.snapshotTabWorkspaceState());
+            else this.tabBar?.syncActive(this.snapshotTabWorkspaceState());
+        }
         this.markStateDirty();
     }
 
@@ -1581,22 +1904,62 @@ export class VelaWorkspace {
         this.bottombar?.setTimezone(this.timezone, active?.exchangeTimezone);
     }
 
+    private resolvedTheme(): VelaTheme {
+        return applyThemeContrast(resolveTheme(this.opts.theme), this.themeContrast);
+    }
+
+    private applyResolvedThemeToShell(): void {
+        const t = this.resolvedTheme();
+        ensureUIHost(this.root, t); // token re-write re-skins all token-driven chrome in place
+        this.topbar?.setTheme(themeIdOf(this.opts.theme));
+        this.drawToolbar?.setTheme(t);
+        if (this.attributionMark) applyAttributionMarkTheme(this.attributionMark, t.background);
+    }
+
     /**
-     * Swap the workspace theme at runtime — `'dark'`, `'light'`, or a full custom theme,
+     * Swap the workspace theme at runtime — `'dark'`, `'light'`, `'black'`, or a full custom theme,
      * applied to the shared chrome (topbar, panels, drawing toolbar) and EVERY cell.
      * Also reached from any cell's chart settings → Canvas → Theme. The choice sticks:
      * cells rebuilt by later layout switches reconstruct with it.
      */
     setTheme(theme: NonNullable<VelaWorkspaceOptions['theme']>): void {
         if (this.destroyed) return;
-        const t = resolveTheme(theme);
         this.opts.theme = theme;
-        ensureUIHost(this.root, t); // token re-write re-skins all token-driven chrome in place
-        this.drawToolbar?.setTheme(t);
-        if (this.attributionMark) applyAttributionMarkTheme(this.attributionMark, t.background);
-        // Each cell's own `setTheme` no-ops once the theme already matches, so the
-        // per-cell `theme:changed` echoes (see wireCell) terminate immediately.
-        for (const cell of this.cellsById.values()) cell.chart.setTheme(t);
+        const base = resolveTheme(theme);
+        this.themeSync = true;
+        try {
+            this.applyResolvedThemeToShell();
+            // Each cell's own `setTheme` no-ops once the theme already matches, so the
+            // per-cell `theme:changed` echoes (see wireCell) terminate immediately.
+            for (const cell of this.cellsById.values()) {
+                cell.chart.setThemeContrast(this.themeContrast);
+                cell.chart.setTheme(typeof theme === 'string' ? theme : base);
+            }
+        } finally {
+            this.themeSync = false;
+        }
+        this.markStateDirty();
+    }
+
+    /**
+     * Adjust the contrast (`0..100`, default `50`) of the active workspace theme (including
+     * Dark (Black)) across every chart surface, grid, axis, border, and panel live.
+     */
+    setThemeContrast(contrast: number): void {
+        if (this.destroyed) return;
+        const next = clampThemeContrast(contrast);
+        if (next === this.themeContrast) return;
+        this.themeContrast = next;
+        this.themeSync = true;
+        try {
+            this.applyResolvedThemeToShell();
+            for (const cell of this.cellsById.values()) {
+                cell.chart.setThemeContrast(next);
+            }
+        } finally {
+            this.themeSync = false;
+        }
+        this.markStateDirty();
     }
 
     // ── layout ──────────────────────────────────────────────────
@@ -1638,9 +2001,17 @@ export class VelaWorkspace {
         this.def = next;
         this.cellBackend = nextBackend;
         this.applyGrid();
-        this.buildCells();
+        this.indicatorSyncBusy = true;
+        try {
+            this.buildCells();
+        } finally {
+            this.indicatorSyncBusy = false;
+        }
+        this.alignNewCellMarkets(preexisting);
         this.alignNewCellStyles(preexisting);
         this.alignNewCellDrawings(preexisting);
+        this.alignNewCellIndicators(preexisting);
+        this.queueNewCellViewports(preexisting);
         this.syncCellPresentation();
         this.refreshCellControls(); // the maximize gate follows the cell count
         this.topbar.setLayout(next.id);
@@ -1814,7 +2185,13 @@ export class VelaWorkspace {
         this.destroyed = true;
         this.barReplay.destroy();
         this.replay.destroy();
-        if (this.persistKey !== null && typeof window !== 'undefined') window.removeEventListener('beforeunload', this.onUnload);
+        if (this.persistKey !== null && typeof window !== 'undefined') {
+            window.removeEventListener('beforeunload', this.onUnload);
+            window.removeEventListener('pagehide', this.onUnload);
+        }
+        if (this.persistKey !== null && typeof document !== 'undefined') {
+            document.removeEventListener('visibilitychange', this.onVisibilityChange);
+        }
         this.resizeObserver?.disconnect();
         this.splitters.destroy();
         for (const [id, cell] of [...this.cellsById]) {
@@ -1868,12 +2245,18 @@ export class VelaWorkspace {
         this.objectTree.destroy();
         this.dataWindow.destroy();
         this.symbolPicker.destroy();
+        this.myScriptsOff();
+        this.savedLayoutsOff();
         this.indicatorPicker?.destroy();
         this.tfQuick.destroy();
         this.shortcutsHelp?.destroy();
         this.toastHost.destroy();
         this.toaster.destroy();
         this.alertsMenu?.destroy();
+        this.authOff?.();
+        this.authOff = null;
+        this.loginPanel?.destroy();
+        this.tabBar?.destroy();
         this.glider.stop();
         sharedBarStore.retain(new Set(), this); // release OUR declaration only — other shells on the page keep theirs
         this.root.remove();
@@ -1901,6 +2284,7 @@ export class VelaWorkspace {
         this.historyUnsub?.();
         this.historyUnsub = cell.history.onChange(pushHistory);
         pushHistory();
+        if (!this.tabSwitching) this.tabBar?.syncActiveSummary(this.def.id, cell.id, cell.symbol);
         this.objectTree.setSymbol(cell.symbol);
         this.dock.onChart(cell.chart); // every docked panel follows the active cell
         this.bottombar?.setActiveRange(cell.activeRangeId);
@@ -2196,6 +2580,15 @@ export class VelaWorkspace {
                 timezone: () => this.timezone,
                 setTimezone: (zone) => this.setTimezone(zone),
                 context: () => this.context(),
+                legendBuiltinActions: (cellId) => this.legendBuiltinActionsForCell(cellId),
+                ...(this.sidebar
+                    ? {
+                          sidebarColors: {
+                              get: () => ({ ...this.sidebarColors }),
+                              set: (patch: { odd?: string; even?: string }) => this.setSidebarColors(patch),
+                          },
+                      }
+                    : {}),
                 activate: (id) => this.setActiveCell(id),
                 multiCell: () => !this.monoLayout && this.def.cells.length > 1,
                 isMaximized: (id) => this.maximizedId === id,
@@ -2206,9 +2599,14 @@ export class VelaWorkspace {
                 onMarketChanged: (id) => this.onCellMarketChanged(id),
                 onPriceStyleChanged: (id) => this.onCellPriceStyleChanged(id),
                 onPriceStyleShown: (id) => this.projectCellPriceStyle(id),
+                onPriceAlertTriggered: (id, alert) => {
+                    const cell = this.cellsById.get(id);
+                    if (cell) this.pushCellAlert(cell, { title: alert.title, message: alert.message, time: alert.time });
+                },
                 timeframes: () => this.resolvedTimeframes(),
                 onTimeframesShown: (id) => this.projectCellTimeframes(id),
                 onIndicatorsChanged: (id) => this.onCellIndicatorsChanged(id),
+                onIndicatorSyncChanged: (id) => this.propagateIndicators(id),
                 onStatusPrefsChanged: (id) => this.propagateStylePrefs(id),
                 onStateDirty: () => this.markStateDirty(),
                 manifestSettled: () => this.manifestSettled,
@@ -2220,6 +2618,13 @@ export class VelaWorkspace {
             // re-assert the highlight attribute setActiveCell put on the old one.
             if (id === this.activeId) cell.host.dataset.active = '1';
             this.wireCell(cell);
+            this.themeSync = true;
+            try {
+                if (this.themeContrast !== DEFAULT_THEME_CONTRAST) cell.chart.setThemeContrast(this.themeContrast);
+                if (typeof this.opts.theme === 'string') cell.chart.setTheme(this.opts.theme);
+            } finally {
+                this.themeSync = false;
+            }
             // A fresh renderer starts desktop — push the live mode so touch gestures,
             // fullscreen dialogs and the scroll-button sizing apply from the first frame.
             cell.chart.renderer.setLayoutMode(this.layoutCtl.current);
@@ -2260,18 +2665,7 @@ export class VelaWorkspace {
         // session, so the `cell` field is what tells two identical scripts apart.
         chart.on('script:run', (run) => this.events.emit('script:run', { ...run, cell: cell.id }));
         chart.on('priceStyle:change', ({ from, to }) => this.events.emit('cell:priceStyle', { id: cell.id, from, to }));
-        chart.on('alert', (alert) => {
-            // Provenance the way a user reads it — symbol, timeframe, and the indicator
-            // that fired — captured at fire time (the cell may switch markets later).
-            // Written in the language of the moment it fired, like the toast it raises.
-            const source = [parseSymbol(cell.symbol).ticker || cell.symbol, timeframeLabel(cell.timeframe, this.localeState), alert.indicator]
-                .filter(Boolean)
-                .join(' ');
-            this.alerts.unshift({ cellId: cell.id, source, title: alert.title ?? this.t(TEXT.alert), message: alert.message, time: alert.time });
-            if (this.alerts.length > this.alertCap) this.alerts.pop();
-            toast(alert.title ?? this.t(TEXT.alert), { description: this.t(TEXT.alertToastDescription, { source, message: alert.message }), icon: 'bell' });
-            this.topbar.setAlertCount(this.alerts.length);
-        });
+        chart.on('alert', (alert) => this.pushCellAlert(cell, alert));
         // Favorites are a WORKSPACE preference: one shared toolbar, one star set — a star
         // toggled in any cell re-applies to every other cell (and the shared bar), and
         // the mirror is what `getState()` persists.
@@ -2334,10 +2728,34 @@ export class VelaWorkspace {
         // A chart that lands on another symbol joins the charts already on it, and is out
         // of the link from the start of the switch until then.
         this.drawingsSettled.set(cell.id, this.chartSymbolOf(cell));
+        let loadingMarket = true;
         chart.on('load:start', () => {
+            loadingMarket = true;
             if (this.chartSymbolOf(cell) !== this.drawingsSettled.get(cell.id)) this.drawingsSettled.delete(cell.id);
         });
+        chart.on('load:end', () => {
+            loadingMarket = false;
+            const viewportSourceId = this.pendingViewportAlign.get(cell.id);
+            if (viewportSourceId) {
+                this.pendingViewportAlign.delete(cell.id);
+                const range = this.cellsById.get(viewportSourceId)?.chart.getVisibleRange();
+                if (range) {
+                    this.syncBusy = true;
+                    try {
+                        chart.setVisibleRange(range);
+                    } finally {
+                        this.syncBusy = false;
+                    }
+                }
+            }
+        });
         chart.on('market:changed', () => this.onCellMarketLanded(cell));
+        chart.on('indicator:added', ({ id }) => {
+            if (!cell.consumeSyncedIndicatorAdd(id)) this.propagateIndicators(cell.id);
+        });
+        chart.on('indicator:removed', () => this.propagateIndicators(cell.id));
+        chart.on('indicator:inputs', () => this.propagateIndicators(cell.id));
+        chart.on('indicator:visibility', () => this.propagateIndicators(cell.id));
         // Tool/magnet/mode reflection (trigger ②): the ACTIVE cell's drawing state drives
         // the shared bar and the global mirrors — whatever the source (bar press, keymap,
         // API, a one-shot tool disarming itself after placement).
@@ -2367,17 +2785,28 @@ export class VelaWorkspace {
         });
         chart.on('drawing:selected', ({ ids }) => this.drawingSelections.set(cell, ids.length));
         // Viewport sync: every applied pan/zoom/fit propagates to the same-group cells.
-        chart.on('viewport:changed', (range) => this.propagateViewport(cell.id, range));
+        chart.on('viewport:changed', (range) => {
+            if (!this.pendingViewportAlign.has(cell.id)) this.propagateViewport(cell.id, range);
+            if (!loadingMarket && !this.syncBusy) this.markStateDirty();
+        });
         // Style sync: any committed config edit (settings dialog, applyConfig) mirrors
         // this cell's style-link slice onto its same-group followers.
         chart.renderer.onConfigChanged(() => this.propagateStylePrefs(cell.id));
-        // A theme picked in ONE cell (its settings dialog's Canvas → Theme) re-skins the
-        // WHOLE workspace — shared chrome plus every other cell.
-        chart.on('theme:changed', (t) => this.setTheme(t));
+        // A theme or contrast picked in ONE cell (its settings dialog's Canvas → Theme)
+        // re-skins the WHOLE workspace — shared chrome plus every other cell.
+        chart.on('theme:contrast', (contrast) => {
+            if (!this.themeSync) this.setThemeContrast(contrast);
+        });
+        chart.on('theme:changed', (t) => {
+            if (this.themeSync) return;
+            const id = chart.themeId;
+            this.setTheme(id === 'black' || id === 'dark' || id === 'light' || registeredThemes().some((r) => r.id === id) ? id : t);
+        });
         // Pane collapse/maximize in the ACTIVE cell (double-tap on mobile, API) —
         // keep the mobile bar's maximize stop truthful.
         chart.on('pane:changed', () => {
             if (cell.id === this.activeId) this.syncMobileMaximize();
+            this.markStateDirty();
         });
         // Mobile: long-press an axis strip → timezone / price-scale sheet (desktop keeps
         // the right-click menu). The press's own pointerdown already activated the cell.
@@ -2420,20 +2849,73 @@ export class VelaWorkspace {
             this.markStateDirty();
             return; // no market/viewport alignment applies to a pointer link
         }
-        // Symbol/interval switches live in the layout dropdown too — keep an open
+        // Symbol/interval/indicators switches live in the layout dropdown too — keep an open
         // panel truthful when the setting flips through the API.
         if (this.topbar && this.def) this.topbar.setLayout(this.def.id);
         this.markStateDirty();
-        if (align && setting && this.activeId) {
+        const sourceId =
+            (this.activeId && this.cellsById.has(this.activeId) ? this.activeId : null) ??
+            this.order.find((id) => this.cellsById.has(id)) ??
+            null;
+        if (align && setting && sourceId) {
             if (kind === 'viewport') {
-                const range = this.cellsById.get(this.activeId)?.chart.getVisibleRange();
-                if (range) this.propagateViewport(this.activeId, range);
+                const range = this.cellsById.get(sourceId)?.chart.getVisibleRange();
+                if (range) this.propagateViewport(sourceId, range);
             } else if (kind === 'style') {
-                this.propagateStylePrefs(this.activeId);
+                this.propagateStylePrefs(sourceId);
+            } else if (kind === 'indicators') {
+                this.propagateIndicators(sourceId);
             } else {
-                this.propagateMarket(this.activeId);
+                this.propagateMarket(sourceId);
             }
         }
+    }
+
+    /** Resolve the pre-existing source peer for each newly added cell under `setting` (preferring active). */
+    private alignNewCellGroups(preexisting: ReadonlySet<string>, setting: SyncSetting | undefined, align: (sourceId: string) => void): void {
+        if (!setting) return;
+        const ids = [...this.cellsById.keys()];
+        const propagated = new Set<string>();
+        for (const id of ids) {
+            if (preexisting.has(id)) continue;
+            const peers = syncTargets(id, setting, ids).filter((p) => preexisting.has(p));
+            if (peers.length === 0) continue; // an unlinked or all-new group has no source to inherit
+            const source = this.activeId && peers.includes(this.activeId) ? this.activeId : peers[0]!;
+            if (propagated.has(source)) continue; // one propagation already covered this group
+            propagated.add(source);
+            align(source);
+        }
+    }
+
+    /**
+     * Align cells minted by a layout change to their market links (`symbol` / `timeframe`):
+     * newborn or returning-pool cells adopt their active pre-existing peer's symbol and timeframe.
+     */
+    private alignNewCellMarkets(preexisting: ReadonlySet<string>): void {
+        this.alignNewCellGroups(preexisting, this.syncOpts.symbol, (s) => this.propagateMarket(s));
+        this.alignNewCellGroups(preexisting, this.syncOpts.timeframe, (s) => this.propagateMarket(s));
+    }
+
+    /** Queue newly minted cells to adopt their synced peer's visible range once initial bars finish loading. */
+    private queueNewCellViewports(preexisting: ReadonlySet<string>): void {
+        const setting = this.syncOpts.viewport;
+        if (!setting) return;
+        const ids = [...this.cellsById.keys()];
+        for (const id of ids) {
+            if (preexisting.has(id)) continue;
+            const peers = syncTargets(id, setting, ids).filter((p) => preexisting.has(p));
+            if (peers.length === 0) continue;
+            const source = this.activeId && peers.includes(this.activeId) ? this.activeId : peers[0]!;
+            this.pendingViewportAlign.set(id, source);
+        }
+    }
+
+    /**
+     * Align cells minted by a layout change to their indicators group: newborn or
+     * returning-pool cells mirror their pre-existing peer's indicators and settings.
+     */
+    private alignNewCellIndicators(preexisting: ReadonlySet<string>): void {
+        this.alignNewCellGroups(preexisting, this.syncOpts.indicators, (s) => this.propagateIndicators(s));
     }
 
     /**
@@ -2445,19 +2927,7 @@ export class VelaWorkspace {
      * the group, and the equality short-circuits keep converged peers untouched.
      */
     private alignNewCellStyles(preexisting: ReadonlySet<string>): void {
-        const setting = this.syncOpts.style;
-        if (!setting) return;
-        const ids = [...this.cellsById.keys()];
-        const propagated = new Set<string>();
-        for (const id of ids) {
-            if (preexisting.has(id)) continue;
-            const peers = syncTargets(id, setting, ids).filter((p) => preexisting.has(p));
-            if (peers.length === 0) continue; // an unlinked or all-new group has no source to inherit
-            const source = this.activeId && peers.includes(this.activeId) ? this.activeId : peers[0]!;
-            if (propagated.has(source)) continue; // one propagation already covered this group
-            propagated.add(source);
-            this.propagateStylePrefs(source);
-        }
+        this.alignNewCellGroups(preexisting, this.syncOpts.style, (s) => this.propagateStylePrefs(s));
     }
 
     /**
@@ -2666,6 +3136,39 @@ export class VelaWorkspace {
             }));
             for (const link of pairIdenticalDrawings(cells)) {
                 for (const [cellId, dId] of link) this.drawingLinks.set(this.drawingLinkKey(market, cellId, dId), link);
+            }
+        }
+    }
+
+    /**
+     * Mirror an origin cell's indicators (built-in natives, manifest scripts, and custom Pine
+     * scripts along with their input/visibility settings) onto its same-group followers.
+     * Guarded against re-entrancy (`indicatorSyncBusy`); asynchronous `indicator:added` events on
+     * newly created follower handles are consumed by the target cell so nothing bounces back.
+     */
+    private propagateIndicators(originId: string): void {
+        if (this.indicatorSyncBusy || this.destroyed) return;
+        const targets = syncTargets(originId, this.syncOpts.indicators, [...this.cellsById.keys()]);
+        if (targets.length === 0) return;
+        const origin = this.cellsById.get(originId);
+        if (!origin) return;
+        const snapshot = origin.indicatorSyncSnapshot();
+        this.indicatorSyncBusy = true;
+        try {
+            for (const id of targets) {
+                const cell = this.cellsById.get(id);
+                if (!cell) continue;
+                cell.applyIndicatorSyncSnapshot(snapshot);
+            }
+        } finally {
+            this.indicatorSyncBusy = false;
+        }
+        this.markStateDirty();
+        if (this.activeId && targets.includes(this.activeId)) {
+            const active = this.cellsById.get(this.activeId);
+            if (active) {
+                this.topbar.setIndicatorCount(active.indicatorCount);
+                this.indicatorPicker?.sync();
             }
         }
     }
@@ -3015,6 +3518,7 @@ export class VelaWorkspace {
         this.mobileBar?.setSymbol(cell.symbol);
         this.mobileBar?.setTimeframe(cell.timeframe);
         this.objectTree.setSymbol(cell.symbol);
+        if (!this.tabSwitching) this.tabBar?.syncActiveSummary(this.def.id, cell.id, cell.symbol);
         this.bottombar?.setSession({ session: cell.session, enabled: cell.sessionAvailable });
         this.projectTimezone(); // the new symbol's market zone, once its metadata lands
         // The chip highlight must track the cell through EVERY market path: a timeframe
@@ -3056,6 +3560,7 @@ export class VelaWorkspace {
     /** Trigger ② — a cell's indicator ledger changed: count + picker only if active. */
     private onCellIndicatorsChanged(id: string): void {
         this.markStateDirty();
+        this.pineEditor?.syncChartBinding();
         if (id !== this.activeId) return;
         const cell = this.cellsById.get(id);
         if (!cell) return;
@@ -3078,11 +3583,20 @@ export class VelaWorkspace {
         this.markStateDirty();
     }
 
+    /** Star/unstar a chart type — shared shell preference, persisted with timeframe stars. */
+    private setPriceStyleFavorite(style: string, on: boolean): void {
+        if (on === this.styleFavs.includes(style)) return;
+        this.styleFavs = on ? [style, ...this.styleFavs] : this.styleFavs.filter((fav) => fav !== style);
+        this.topbar.setPriceStyleFavorites(this.styleFavs);
+        this.markStateDirty();
+    }
+
     /** The mode flipped (container resized across the breakpoint, or a coarse-pointer
      *  change). Close the open surfaces — a desktop card must not linger over the
      *  mobile chrome (and vice versa) — and re-present every cell's own chrome. */
     private onLayoutModeChange(mode: LayoutMode): void {
         if (mode === 'mobile') this.setFullscreen(false); // a touch layout has no key to leave with
+        this.drawToolbar?.setVisible(mode !== 'mobile');
         this.symbolPicker.close();
         this.indicatorPicker?.close();
         this.tfDrawer?.close();
@@ -3092,6 +3606,8 @@ export class VelaWorkspace {
         this.priceScaleDrawer?.close();
         this.alertsMenu?.destroy();
         this.alertsMenu = null;
+        this.loginPanel?.close();
+        this.tabBar?.closeSetupPopover();
         for (const cell of this.cellsById.values()) {
             cell.chart.renderer.closeDialogs();
             cell.chart.renderer.setLayoutMode(mode);
@@ -3121,6 +3637,9 @@ export class VelaWorkspace {
         if (id === 'alerts' && !visible) {
             this.alertsMenu?.destroy();
             this.alertsMenu = null;
+        }
+        if (id === 'login' && !visible) {
+            this.loginPanel?.close();
         }
         if (id === 'screenshot') {
             if (visible) this.registerScreenshotKey();
@@ -3264,6 +3783,7 @@ export class VelaWorkspace {
             { id: 'timeframe', label: this.t(TEXT.syncInterval), checked: this.syncOpts.timeframe === true },
             { id: 'crosshair', label: this.t(TEXT.syncCrosshair), checked: this.syncOpts.crosshair === true },
             { id: 'style', label: this.t(TEXT.syncStyle), checked: this.syncOpts.style === true },
+            { id: 'indicators', label: this.t(TEXT.syncIndicators), checked: this.syncOpts.indicators === true },
         ];
     }
 
@@ -3289,21 +3809,82 @@ export class VelaWorkspace {
         this.priceScaleDrawer.open();
     }
 
+    private pushCellAlert(cell: ChartCell, alert: { indicator?: string; title?: string; message: string; time: number }): void {
+        const source = [parseSymbol(cell.symbol).ticker || cell.symbol, timeframeLabel(cell.timeframe, this.localeState), alert.indicator]
+            .filter(Boolean)
+            .join(' ');
+        this.alerts.unshift({ cellId: cell.id, source, title: alert.title ?? this.t(TEXT.alert), message: alert.message, time: alert.time });
+        if (this.alerts.length > this.alertCap) this.alerts.pop();
+        toast(alert.title ?? this.t(TEXT.alert), { description: this.t(TEXT.alertToastDescription, { source, message: alert.message }), icon: 'bell' });
+        this.topbar.setAlertCount(this.alerts.length);
+    }
+
+    /** Floating credential panel anchored under the topbar login button. */
+    private openLoginPanel(anchor: HTMLElement): void {
+        this.alertsMenu?.destroy();
+        this.alertsMenu = null;
+        this.loginPanel ??= new LoginPanel({
+            host: this.root,
+            i18n: this.localeState,
+            auth: this.opts.auth,
+            onAuthChange: (account) => {
+                this.topbar.setLoginAccount(account);
+            },
+            onOpenChange: (open) => this.trackDialog(open),
+        });
+        this.loginPanel.toggle(anchor);
+    }
+
     /** The aggregated alerts bell — entries carry their cell; selecting one activates it. */
     private openAlertsMenu(anchor: HTMLElement): void {
+        this.loginPanel?.close();
         this.alertsMenu?.destroy();
-        const items = this.alerts.length
-            ? this.alerts.map((a, i) => ({
-                  id: String(i),
-                  label: sliceGraphemes(this.t(TEXT.alertRow, { source: a.source, time: eventTimeText(a.time, this.localeState), title: a.title, message: a.message }), ALERT_ROW_MAX),
-              }))
-            : [{ id: 'none', label: this.t(TEXT.noAlerts), disabled: true }];
+        const activeSymbol = this.active.symbol;
+        const priceAlerts = activeSymbol ? listPriceAlerts(activeSymbol) : [];
+        const soundOn = isPriceAlertSoundEnabled();
+        const items: Array<{ id: string; label: string; icon?: string; disabled?: boolean; separatorBefore?: boolean }> = [
+            { id: 'pick-price-alert', label: this.t(TEXT.pickPriceAlert) },
+            {
+                id: 'toggle-sound',
+                label: this.t(soundOn ? TEXT.soundAlertsOn : TEXT.soundAlertsOff),
+                icon: soundOn ? 'sound-on' : 'sound-off',
+            },
+            ...priceAlerts.map((a) => ({
+                id: `del-pa:${a.id}`,
+                label: this.t(TEXT.deletePriceAlertRow, { price: String(Number(a.price.toFixed(6))) }),
+            })),
+        ];
+        if (this.alerts.length) {
+            this.alerts.forEach((a, i) => {
+                items.push({
+                    id: `log:${i}`,
+                    label: sliceGraphemes(this.t(TEXT.alertRow, { source: a.source, time: eventTimeText(a.time, this.localeState), title: a.title, message: a.message }), ALERT_ROW_MAX),
+                    ...(i === 0 ? { separatorBefore: true } : {}),
+                });
+            });
+        } else if (priceAlerts.length === 0) {
+            items.push({ id: 'none', label: this.t(TEXT.noAlerts), disabled: true, separatorBefore: true });
+        }
         this.alertsMenu = new DropdownMenu({
             host: this.root,
             items,
             onSelect: (id) => {
-                const alert = this.alerts[Number(id)];
-                if (alert && this.cellsById.has(alert.cellId)) this.setActiveCell(alert.cellId);
+                if (id === 'pick-price-alert') {
+                    this.active.chart.renderer.setPriceAlertPicking?.(true);
+                    return;
+                }
+                if (id === 'toggle-sound') {
+                    setPriceAlertSoundEnabled(!isPriceAlertSoundEnabled());
+                    return;
+                }
+                if (id.startsWith('del-pa:')) {
+                    deletePriceAlert(id.slice('del-pa:'.length));
+                    return;
+                }
+                if (id.startsWith('log:')) {
+                    const alert = this.alerts[Number(id.slice('log:'.length))];
+                    if (alert && this.cellsById.has(alert.cellId)) this.setActiveCell(alert.cellId);
+                }
             },
         });
         const r = anchor.getBoundingClientRect();
@@ -3399,11 +3980,96 @@ export class VelaWorkspace {
         });
         this.keymap.register({ id: 'history.undo', keys: ['mod+z'], label: TEXT.undo, category: TEXT.categoryEdit, run: () => this.active.history.undo() });
         this.keymap.register({ id: 'history.redo', keys: ['mod+y', 'mod+shift+z'], label: TEXT.redo, category: TEXT.categoryEdit, run: () => this.active.history.redo() });
-        this.keymap.register({ id: 'view.zoom-in', keys: 'mod+arrowup', label: TEXT.zoomIn, category: TEXT.categoryChart, run: () => this.glider.zoom(ZOOM_IN) });
-        this.keymap.register({ id: 'view.zoom-out', keys: 'mod+arrowdown', label: TEXT.zoomOut, category: TEXT.categoryChart, run: () => this.glider.zoom(ZOOM_OUT) });
+        this.keymap.register({ id: 'view.zoom-in', keys: ['mod+arrowup', 'alt+='], label: TEXT.zoomIn, category: TEXT.categoryChart, run: () => this.glider.zoom(ZOOM_IN) });
+        this.keymap.register({ id: 'view.zoom-out', keys: ['mod+arrowdown', 'alt+-'], label: TEXT.zoomOut, category: TEXT.categoryChart, run: () => this.glider.zoom(ZOOM_OUT) });
         // Pan keys mirror a drag exactly (same clamp, same easing) — see Vela.panBy.
         this.keymap.register({ id: 'view.pan-left', keys: 'mod+arrowleft', label: TEXT.panLeft, category: TEXT.categoryChart, run: () => this.active.chart.panBy(-PAN_FAST) });
         this.keymap.register({ id: 'view.pan-right', keys: 'mod+arrowright', label: TEXT.panRight, category: TEXT.categoryChart, run: () => this.active.chart.panBy(PAN_FAST) });
+        this.keymap.register({
+            id: 'symbol.search',
+            keys: 'mod+k',
+            label: TEXT.openSymbolSearch,
+            category: TEXT.categoryChart,
+            scope: 'global',
+            run: () => this.symbolPicker.open(),
+        });
+        this.keymap.register({
+            id: 'chart.add-alert',
+            keys: 'alt+a',
+            label: TEXT.addPriceAlertKey,
+            category: TEXT.categoryChart,
+            run: () => this.active.chart.renderer.setPriceAlertPicking?.(true),
+        });
+        this.keymap.register({
+            id: 'chart.replay',
+            keys: 'alt+shift+r',
+            label: TEXT.toggleReplay,
+            category: TEXT.categoryChart,
+            run: () => this.barReplay.toggle(),
+        });
+        this.keymap.register({
+            id: 'workspace.save',
+            keys: 'mod+s',
+            label: TEXT.saveWorkspace,
+            category: TEXT.categoryChart,
+            run: () => {
+                void this.saveState();
+            },
+        });
+        if (this.tabBar) {
+            this.keymap.register({
+                id: 'workspace.new-tab',
+                keys: 'alt+shift+n',
+                label: TEXT.newTab,
+                category: TEXT.categoryChart,
+                run: () => {
+                    this.tabBar?.openNewTab();
+                },
+            });
+        }
+        this.keymap.register({
+            id: 'drawings.toggle-magnet',
+            keys: 'alt+m',
+            label: TEXT.toggleMagnet,
+            category: TEXT.categoryDrawings,
+            run: () => {
+                const d = this.active.chart.drawings;
+                d.setSnapMode(d.getSnapMode() === 'off' ? 'weak' : 'off');
+            },
+        });
+        const toggleSideOrDrawer = (panelId: string, fallback: () => void): void => {
+            const ctx = this.context();
+            if (ctx.panels.list().some((p) => p.id === panelId)) ctx.togglePanel(panelId);
+            else fallback();
+        };
+        this.keymap.register({
+            id: 'panel.watchlist',
+            keys: 'alt+w',
+            label: TEXT.toggleWatchlist,
+            category: TEXT.categoryPanels,
+            run: () => this.context().togglePanel('watchlist'),
+        });
+        this.keymap.register({
+            id: 'panel.pine-editor',
+            keys: 'alt+e',
+            label: TEXT.togglePineEditor,
+            category: TEXT.categoryPanels,
+            run: () => toggleSideOrDrawer('pineEditor', () => this.togglePineEditor()),
+        });
+        this.keymap.register({
+            id: 'panel.news',
+            keys: 'alt+n',
+            label: TEXT.toggleNews,
+            category: TEXT.categoryPanels,
+            run: () => this.context().togglePanel('news'),
+        });
+        this.keymap.register({
+            id: 'panel.events',
+            keys: 'alt+c',
+            label: TEXT.toggleEvents,
+            category: TEXT.categoryPanels,
+            run: () => this.context().togglePanel('events'),
+        });
         // `/` belongs to the indicators SLOT: it opens the built-in picker, or routes
         // to the slot's override — a replaced Indicators surface keeps its shortcut.
         const indOv = this.indicatorsOverride;
@@ -3427,11 +4093,6 @@ export class VelaWorkspace {
     /** Bare-typing router: letters and `0` → symbol search (seeded), digits 1–9 → timeframe entry. */
     private routeTyping(ev: KeyboardEvent): void {
         if (this.destroyed) return;
-        if (ev.altKey && (ev.key === 'e' || ev.key === 'E')) {
-            ev.preventDefault();
-            this.togglePineEditor();
-            return;
-        }
         if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
         // An input method composing a character (kana, hangul, pinyin) owns its keystrokes.
         if (ev.isComposing || ev.key === 'Process') return;
@@ -3482,6 +4143,9 @@ export class VelaWorkspace {
                 i18n: this.localeState,
                 mount: false,
                 addIndicator: (entry) => this.active.addExternalIndicator(entry),
+                updateIndicator: (id, entry) => this.active.updateExternalIndicator(id, entry),
+                hasIndicator: (id) => this.active.hasExternalIndicator(id),
+                onSave: (saved, opts) => this.toastHost.show(opts?.updatedOnChart ? `Saved "${saved.name}" & updated on chart` : `Saved "${saved.name}" to My Scripts`, 'success'),
                 onMaximize: (max) => this.pineEditorStrip?.cover(max),
                 onClose: () => this.closePineEditor(),
             });
@@ -3493,6 +4157,48 @@ export class VelaWorkspace {
     togglePineEditor(): void {
         if (this.pineEditor?.isOpen) this.closePineEditor();
         else this.openPineEditor();
+    }
+
+    /** Update right-sidebar odd/even alternating icon colors and persist the choice. */
+    private setSidebarColors(patch: { odd?: string; even?: string }): void {
+        const nextOdd = patch.odd?.trim() || this.sidebarColors.odd;
+        const nextEven = patch.even?.trim() || this.sidebarColors.even;
+        if (nextOdd === this.sidebarColors.odd && nextEven === this.sidebarColors.even) {
+            this.sidebar?.setIconColors(this.sidebarColors);
+            return;
+        }
+        this.sidebarColors = { odd: nextOdd, even: nextEven };
+        this.sidebar?.setIconColors(this.sidebarColors);
+        this.markStateDirty();
+    }
+
+    /** Open the Pine Editor drawer and load a chart indicator's Pine source. */
+    private openPineEditorForIndicator(cellId: string, ind: LegendIndicatorInfo): void {
+        if (this.opts.pineEditor === false || typeof ind.source !== 'string') return;
+        if (this.activeId !== cellId && this.cellsById.has(cellId)) this.setActiveCell(cellId);
+        const payload = { id: ind.id, title: ind.title, source: ind.source, language: ind.language };
+        if (this.dock.list().some((p) => p.id === 'pineEditor')) {
+            openIndicatorInPinePanel(this.root, payload);
+            this.dock.toggle('pineEditor', true);
+            return;
+        }
+        this.openPineEditor();
+        this.getPineEditor().openChartIndicator(payload);
+    }
+
+    /** Built-in workspace legend actions shown alongside plugin-contributed row actions. */
+    private legendBuiltinActionsForCell(cellId: string): LegendActionDescriptor[] {
+        if (this.opts.pineEditor === false) return [];
+        return [
+            {
+                id: 'pine-source',
+                icon: 'source-code',
+                tooltip: TEXT.openLegendSource,
+                order: -10,
+                when: (ind) => typeof ind.source === 'string' && ind.source.length > 0 && (ind.language === undefined || ind.language === 'pine'),
+                run: (_ctx, ind) => this.openPineEditorForIndicator(cellId, ind),
+            },
+        ];
     }
 
     /** Open the Pine Editor drawer. */

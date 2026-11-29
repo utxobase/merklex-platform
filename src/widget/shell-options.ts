@@ -8,6 +8,7 @@ import type { DataProvider } from '../core/ports/DataProvider';
 import type { ScriptingEngine } from '../core/ports/ScriptingEngine';
 import type { IndicatorManifest, IndicatorLoader } from './indicators';
 import type { VelaStorage } from './persist';
+import type { AuthAdapter } from './login-panel';
 import type { TopbarComposition } from './topbar-composition';
 import type { SidebarComposition } from './sidebar-composition';
 
@@ -38,6 +39,7 @@ export interface VelaShellOptions {
     watermark?: boolean;
     bottombar?: boolean;
     pineEditor?: boolean;
+    tabs?: boolean;
     /** Declarative topbar composition: `{ left, right }` lists of the VISIBLE entries,
      *  in render order — built-in ids (`'symbol'`, `'timeframes'`, `'style'`,
      *  `'layout'`, `'indicators'`, `'actions'`, `'undo-redo'`, `'alerts'`, `'panels'`,
@@ -91,4 +93,7 @@ export interface VelaShellOptions {
      *  any {@link VelaStorage} (sync or async) for custom backends (REST, IndexedDB, …)
      *  or the exported in-memory adapter for session-lived state. */
     storage?: VelaStorage;
+    /** Optional external authentication backend (such as Firebase Auth) wired into the
+     *  topbar account menu and login popover. */
+    auth?: AuthAdapter;
 }
