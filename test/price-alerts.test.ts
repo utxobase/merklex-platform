@@ -156,6 +156,31 @@ describe('PriceAlertsOverlay', () => {
         expect(plus.hidden).toBe(true);
     });
 
+    it('hides the `+` button while loading or when bars are empty and stacks below loading overlays', () => {
+        const { plot, overlay, scene, coords } = setupOverlay();
+        const layer = plot.querySelector<HTMLDivElement>('.vela-pa-layer')!;
+        const plus = plot.querySelector<HTMLButtonElement>('.vela-pa-plus')!;
+
+        expect(Number(layer.style.zIndex)).toBeLessThan(40);
+
+        // Reveal `+` near the price scale
+        plot.dispatchEvent(pointerEvt('pointermove', { clientX: 485, clientY: 200 }));
+        expect(plus.hidden).toBe(false);
+
+        // Loading starts -> `+` hides immediately even without a pointerleave
+        overlay.setLoading(true);
+        expect(plus.hidden).toBe(true);
+        plot.dispatchEvent(pointerEvt('pointermove', { clientX: 485, clientY: 220 }));
+        expect(plus.hidden).toBe(true);
+
+        // Bars cleared (`barCount === 0`) -> `+` stays hidden even once loading flag clears
+        overlay.setLoading(false);
+        coords.setBars([]);
+        overlay.render(scene, coords, 60);
+        plot.dispatchEvent(pointerEvt('pointermove', { clientX: 485, clientY: 200 }));
+        expect(plus.hidden).toBe(true);
+    });
+
     it('supports canvas pick mode with dotted preview line and click placement', () => {
         const { plot, overlay, calls } = setupOverlay();
         const preview = plot.querySelector<HTMLDivElement>('.vela-pa-preview')!;

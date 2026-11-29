@@ -801,6 +801,7 @@ export class NativeRenderer implements IChartRenderer {
      * hidden) on clear so a re-show picks up the current theme.
      */
     setLoading(loading: boolean): void {
+        this.priceAlertsOverlay?.setLoading(loading);
         // Tables need no special handling here: they paint through the interleave slices,
         // and the backend paints nothing on an emptied (bar-less) chart.
         if (!loading || !this.wrapper) {
@@ -2230,6 +2231,7 @@ export class NativeRenderer implements IChartRenderer {
         this.bars = normalizeBars(bars, this.scene.variableDuration);
         this.scene.bars = this.bars;
         this.coords.setBars(this.bars.map((b) => b.time));
+        if (this.bars.length === 0) this.priceAlertsOverlay?.render(this.scene, this.coords, this.rightAxisW);
         // The newest candle may already prove this device's clock slow (see ClockCorrection).
         // Variable-duration bars (ticks) are not aligned to wall-clock periods, so skip it.
         const newest = this.bars[this.bars.length - 1];

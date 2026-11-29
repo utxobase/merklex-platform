@@ -46,7 +46,6 @@ function ensureStyles(doc: Document): void {
     inset: 0;
     pointer-events: none;
     overflow: hidden;
-    z-index: ${t.z.popover};
 }
 .vela-pa-plus {
     all: unset;
@@ -64,7 +63,6 @@ function ensureStyles(doc: Document): void {
     font-size: 17px;
     font-weight: 700;
     line-height: 1;
-    z-index: ${t.z.popover};
     transition:
         color ${t.dur.fast} ${t.ease},
         transform ${t.dur.fast} ${t.ease};
@@ -209,6 +207,7 @@ export class PriceAlertsOverlay {
     private hoverY: number | null = null;
     private hoverPrice: number | null = null;
     private nearPriceScale = false;
+    private loading = false;
     private picking = false;
     private draggingId: string | null = null;
     private dragPrice: number | null = null;
@@ -224,6 +223,7 @@ export class PriceAlertsOverlay {
 
         this.layer = this.doc.createElement('div');
         this.layer.className = 'vela-pa-layer';
+        this.layer.style.zIndex = '6';
 
         this.plusBtn = this.doc.createElement('button');
         this.plusBtn.type = 'button';
@@ -252,6 +252,14 @@ export class PriceAlertsOverlay {
 
         this.plot.addEventListener('pointermove', this.onPlotMove);
         this.plot.addEventListener('pointerleave', this.onPlotLeave);
+        this.plot.addEventListener('pointercancel', this.onPlotLeave);
+    }
+
+    setLoading(loading: boolean): void {
+        if (this.loading === loading) return;
+        this.loading = loading;
+        if (loading) this.clearHover();
+        this.reposition();
     }
 
     get isPicking(): boolean {
@@ -332,8 +340,15 @@ export class PriceAlertsOverlay {
     destroy(): void {
         this.plot.removeEventListener('pointermove', this.onPlotMove);
         this.plot.removeEventListener('pointerleave', this.onPlotLeave);
+        this.plot.removeEventListener('pointercancel', this.onPlotLeave);
         this.layer.remove();
         this.rows.clear();
+    }
+
+    private clearHover(): void {
+        this.hoverY = null;
+        this.hoverPrice = null;
+        this.nearPriceScale = false;
     }
 
     private t(m: typeof TEXT[keyof typeof TEXT]): string {
@@ -477,7 +492,7 @@ export class PriceAlertsOverlay {
     private reposition(): void {
         const pane = this.pricePane();
         const coords = this.coords;
-        if (!pane || !coords || pane.bounds.height <= 0 || coords.width <= 0) {
+        if (this.loading || !pane || !coords || pane.bounds.height <= 0 || coords.width <= 0 || coords.barCount === 0) {
             this.plusBtn.hidden = true;
             this.previewEl.hidden = true;
             for (const h of this.rows.values()) {
@@ -540,30 +555,45 @@ export class PriceAlertsOverlay {
 
     private readonly onPlotMove = (e: PointerEvent): void => {
         if (this.draggingId) return;
+        if (this.loading) {
+            this.clearHover();
+            this.reposition();
+            return;
+        }
         const coords = this.coords;
         const pane = this.pricePane();
-        if (!coords || !pane) return;
+        if (!coords || !pane || coords.barCount === 0) {
+            this.clearHover();
+            this.reposition();
+            return;
+        }
         const rect = this.plot.getBoundingClientRect();
         const x = e.clientX - rect.left;
         const y = e.clientY - rect.top;
-        if (x < 0 || x > coords.width + this.rightAxisW || y < pane.bounds.top || y > pane.bounds.top + pane.bounds.height) {
-            this.hoverY = null;
-            this.hoverPrice = null;
-            this.nearPriceScale = false;
+        const target = e.target as Node | null;
+        const onPlus = target === this.plusBtn || (target instanceof Element && this.plusBtn.contains(target));
+        const onLoadingOverlay = target instanceof Element && target.closest('.vela-bar-replay-loading, .vela-loading') !== null;
+        if (
+            onLoadingOverlay ||
+            x < 0 ||
+            x > coords.width + this.rightAxisW ||
+            y < pane.bounds.top ||
+            y > pane.bounds.top + pane.bounds.height
+        ) {
+            this.clearHover();
         } else {
-            const nearThreshold = Math.max(0, coords.width - Math.min(40, Math.round(coords.width * 0.25)));
+            const zoneW = Math.min(40, Math.round(coords.width * 0.25));
+            const nearThreshold = Math.max(0, coords.width - zoneW);
             this.hoverY = y;
             this.hoverPrice = coords.yToPrice(y, pane.scale, pane.bounds);
-            this.nearPriceScale = x >= nearThreshold;
+            this.nearPriceScale = this.picking || onPlus || x >= nearThreshold;
         }
         this.reposition();
     };
 
     private readonly onPlotLeave = (): void => {
         if (this.draggingId) return;
-        this.hoverY = null;
-        this.hoverPrice = null;
-        this.nearPriceScale = false;
+        this.clearHover();
         this.reposition();
     };
 }
