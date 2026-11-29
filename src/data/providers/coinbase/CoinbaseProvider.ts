@@ -75,13 +75,16 @@ const TF_NORMALIZE: Record<string, string> = {
 /** Native granularities in minutes (the aggregation sub-candle candidates Coinbase serves directly). */
 const NATIVE_MINUTES = [1, 5, 15, 60, 360, 1440];
 const MIN_TO_GRAN: Record<number, number> = { 1: 60, 5: 300, 15: 900, 60: 3600, 360: 21600, 1440: 86400 };
-const SUPPORTED_TIMEFRAMES = ['1', '3', '5', '15', '30', '45', '60', '120', '180', '240', '360', '480', '720', 'D', 'W', 'M'];
+const SUPPORTED_TIMEFRAMES = ['1', '2', '3', '5', '15', '30', '45', '60', '120', '180', '240', '360', '480', '720', 'D', 'W', 'M'];
 
 const MS_PER_DAY = 86_400_000;
 
 /** Normalize a user timeframe to a canonical key. */
 export function normalizeTf(tf: string): string {
-    return TF_NORMALIZE[tf] ?? TF_NORMALIZE[tf.toLowerCase()] ?? tf;
+    const mapped = TF_NORMALIZE[tf] ?? TF_NORMALIZE[tf.toLowerCase()];
+    if (mapped) return mapped;
+    const min = /^(\d+)m$/.exec(tf.trim());
+    return min ? min[1]! : tf;
 }
 
 /** Map a Vela ticker to a Coinbase product id (`BTC-USD`). Upper-cased; whitespace trimmed. */

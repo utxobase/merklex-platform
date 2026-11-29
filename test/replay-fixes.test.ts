@@ -4,6 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 (globalThis as { CSS?: unknown }).CSS ??= { escape: (v: string) => v };
 
 import { Vela } from '../src/index';
+import { BinanceProvider } from '../src/data/providers/binance/BinanceProvider';
+import { MultiProviderFeed } from '../src/data/MultiProviderFeed';
+import { BarStore } from '../src/data/BarStore';
 import type { IChartRenderer, IndicatorRenderHandle, RendererCapabilities, VisibleRange } from '../src/core/ports/IChartRenderer';
 import type { MarketDataFeed, BarRange } from '../src/core/ports/MarketDataFeed';
 import type { MarketConfig } from '../src/core/options';
@@ -112,6 +115,7 @@ const cleanup: Array<() => void> = [];
 afterEach(() => {
     for (const fn of cleanup.splice(0)) fn();
     document.body.innerHTML = '';
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
 });
 
@@ -285,5 +289,98 @@ describe('Replay pause/resume and higher-to-lower timeframe fixes', () => {
         expect(replay.state.playing).toBe(true);
         replay.pause();
         expect(replay.state.playing).toBe(false);
+    });
+
+    it('shifts replay smoothly from 5m down to 3m, 2m, and 1m across deep (>25k 1m bars), 2m string, 429 retry, and stop-mid-carry cases', async () => {
+        const nowMs = Date.UTC(2025, 0, 25, 12, 3, 20);
+        vi.spyOn(Date, 'now').mockReturnValue(nowMs);
+        const ivMs: Record<string, number> = {
+            '1m': MIN,
+            '3m': 3 * MIN,
+            '5m': 5 * MIN,
+            '15m': 15 * MIN,
+            '1h': HOUR,
+        };
+        let klineCallCount = 0;
+        vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+            const u = new URL(String(input));
+            if (u.pathname.endsWith('/ping')) return new Response('{}', { status: 200 });
+            if (u.pathname.endsWith('/exchangeInfo')) {
+                return new Response(JSON.stringify({
+                    symbols: [{ symbol: 'BTCUSDT', status: 'TRADING', baseAsset: 'BTC', quoteAsset: 'USDT', filters: [{ filterType: 'PRICE_FILTER', tickSize: '0.01' }] }],
+                }), { status: 200 });
+            }
+            if (u.pathname.endsWith('/klines')) {
+                klineCallCount += 1;
+                // Simulate a transient 429 on one chunk to verify retry resilience
+                if (klineCallCount === 4) {
+                    return new Response('rate limited', { status: 429, headers: { 'retry-after': '0' } });
+                }
+                const iv = u.searchParams.get('interval') ?? '1m';
+                const step = ivMs[iv] ?? MIN;
+                const limit = Math.min(Number(u.searchParams.get('limit') ?? 500), 1000);
+                const endParam = u.searchParams.get('endTime');
+                const maxOpen = Math.floor(nowMs / step) * step;
+                let endOpen = endParam != null ? Math.floor(Number(endParam) / step) * step : maxOpen;
+                if (endOpen > maxOpen) endOpen = maxOpen;
+                const firstOpen = endOpen - (limit - 1) * step;
+                const rows: unknown[] = [];
+                for (let t = firstOpen; t <= endOpen && rows.length < limit; t += step) {
+                    rows.push([t, '100', '101', '99', '100.5', '10', t + step - 1]);
+                }
+                return new Response(JSON.stringify(rows), { status: 200 });
+            }
+            return new Response('[]', { status: 404 });
+        }));
+
+        // Verify '2m' timeframe alias works cleanly on BinanceProvider
+        const twoMinBars = await new BinanceProvider().getBars('BTCUSDT', '2m', { limit: 10 });
+        expect(twoMinBars).toHaveLength(10);
+
+        const store = new BarStore();
+        const feed = new MultiProviderFeed(store);
+        await feed.registerProvider('binance', new BinanceProvider());
+        const renderer = new SpyRenderer();
+
+        const chart = new Vela(
+            document.createElement('div'),
+            { symbol: 'BTCUSDT', timeframe: '5', bars: 5000, live: false, volume: false },
+            { renderer, dataFeed: feed },
+        );
+        cleanup.push(() => chart.destroy());
+        await chart.ready();
+
+        // Deep replay point: 25 days ago (>25k 1m bars)
+        await chart.setMarket({ timeframe: '15', bars: 5000 });
+        const deepFrom = Math.floor((nowMs - 25 * DAY) / (5 * MIN)) * (5 * MIN);
+        await chart.replay.start({ from: deepFrom });
+        await chart.setMarket({ timeframe: '5', bars: 5000 });
+        await flush();
+        expect(chart.replay.state.active).toBe(true);
+
+        // Shift 5m -> 3m -> 2m -> 1m at 25 days ago: immediate non-empty cut + pre-cut context
+        for (const tf of ['3', '2', '1']) {
+            await chart.setMarket({ timeframe: tf, bars: 5000 });
+            expect(renderer.bars.length).toBeGreaterThanOrEqual(400);
+            expect(chart.replay.state.active).toBe(true);
+            expect(chart.replay.state.cursorTime).not.toBeNull();
+        }
+
+        // Stopping replay mid-carry restores a non-empty chart instead of leaving 0 bars
+        const origLoadRange = feed.loadRange.bind(feed);
+        let releaseGate!: () => void;
+        const gate = new Promise<void>((r) => { releaseGate = r; });
+        vi.spyOn(feed, 'load').mockResolvedValueOnce(twoMinBars);
+        vi.spyOn(feed, 'loadRange').mockImplementationOnce(async (cfg, range) => {
+            await gate;
+            return origLoadRange(cfg, range);
+        });
+        const pendingSwitch = chart.setMarket({ timeframe: '5', bars: 5000 });
+        chart.replay.stop();
+        releaseGate();
+        await pendingSwitch;
+        await flush();
+        expect(chart.replay.state.active).toBe(false);
+        expect(renderer.bars.length).toBeGreaterThan(0);
     });
 });

@@ -48,11 +48,14 @@ const NATIVE_MINUTES = [1, 3, 5, 15, 30, 60, 120, 240, 360, 480, 720];
 const MIN_TO_INTERVAL: Record<number, string> = {
     1: '1m', 3: '3m', 5: '5m', 15: '15m', 30: '30m', 60: '1h', 120: '2h', 240: '4h', 360: '6h', 480: '8h', 720: '12h',
 };
-const SUPPORTED_TIMEFRAMES = ['1', '3', '5', '15', '30', '45', '60', '120', '180', '240', 'D', 'W', 'M'];
+const SUPPORTED_TIMEFRAMES = ['1', '2', '3', '5', '15', '30', '45', '60', '120', '180', '240', 'D', 'W', 'M'];
 
 /** Normalize a user timeframe to a canonical key. */
 export function normalizeTf(tf: string): string {
-    return TF_NORMALIZE[tf] ?? TF_NORMALIZE[tf.toLowerCase()] ?? tf;
+    const mapped = TF_NORMALIZE[tf] ?? TF_NORMALIZE[tf.toLowerCase()];
+    if (mapped) return mapped;
+    const min = /^(\d+)m$/.exec(tf.trim());
+    return min ? min[1]! : tf;
 }
 
 /** Split a Vela ticker into the Binance API symbol + whether it's a perpetual future (`.P`). */
@@ -433,9 +436,18 @@ export class BinanceProvider implements DataProvider {
     }
 
     private async json(url: string): Promise<unknown> {
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`Binance HTTP ${res.status} for ${url}`);
-        return res.json();
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+            const res = await fetch(url);
+            if (res.ok) return res.json();
+            if (res.status === 429 && attempt < 2) {
+                const retrySec = Number(res.headers?.get?.('retry-after'));
+                const waitMs = Number.isFinite(retrySec) && retrySec > 0 ? Math.min(retrySec * 1000, 5_000) : 350 * (attempt + 1);
+                await new Promise((r) => setTimeout(r, waitMs));
+                continue;
+            }
+            throw new Error(`Binance HTTP ${res.status} for ${url}`);
+        }
+        throw new Error(`Binance HTTP 429 for ${url}`);
     }
 }
 

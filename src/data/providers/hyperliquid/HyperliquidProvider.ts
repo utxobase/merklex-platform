@@ -52,7 +52,7 @@ const NATIVE_MINUTES = [1, 3, 5, 15, 30, 60, 120, 240, 480, 720];
 const MIN_TO_INTERVAL: Record<number, string> = {
     1: '1m', 3: '3m', 5: '5m', 15: '15m', 30: '30m', 60: '1h', 120: '2h', 240: '4h', 480: '8h', 720: '12h',
 };
-const SUPPORTED_TIMEFRAMES = ['1', '3', '5', '15', '30', '45', '60', '120', '180', '240', '360', '480', '720', 'D', 'W', 'M'];
+const SUPPORTED_TIMEFRAMES = ['1', '2', '3', '5', '15', '30', '45', '60', '120', '180', '240', '360', '480', '720', 'D', 'W', 'M'];
 
 /** Duration of one canonical-timeframe bar in ms (for translating a bar count into a time window). */
 const TF_MS: Record<string, number> = {
@@ -66,7 +66,10 @@ function tfMs(tf: string): number {
 
 /** Normalize a user timeframe to a canonical key. */
 export function normalizeTf(tf: string): string {
-    return TF_NORMALIZE[tf] ?? TF_NORMALIZE[tf.toLowerCase()] ?? tf;
+    const mapped = TF_NORMALIZE[tf] ?? TF_NORMALIZE[tf.toLowerCase()];
+    if (mapped) return mapped;
+    const min = /^(\d+)m$/.exec(tf.trim());
+    return min ? min[1]! : tf;
 }
 
 /**

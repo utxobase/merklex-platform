@@ -741,20 +741,36 @@ private replayBackfillTarget: number | null = null;
         } else {
             let bars = await this.feed.load(market);
             if (this.generation !== gen) return;
-            if (!market.data?.length && initialRange && typeof initialRange === 'object' && this.feed.loadRange && bars.length > 0 && bars[0]!.time > initialRange.from) {
-                const maxBars = Math.max(requested, 20_000);
-                let chunks = 0;
-                while (bars.length < maxBars && bars[0]!.time > initialRange.from && chunks < 10) {
-                    chunks += 1;
-                    try {
-                        const older = await this.feed.loadRange(market, { to: bars[0]!.time - 1, limit: 1000 });
-                        if (this.generation !== gen) return;
-                        const prevOldest = bars[0]!.time;
-                        const prefix = older.filter((b) => b.time < prevOldest);
-                        if (prefix.length === 0) break;
-                        bars = [...prefix, ...bars];
-                    } catch {
-                        break;
+            if (!market.data?.length && this.feed.loadRange && bars.length > 0) {
+                if (initialRange && typeof initialRange === 'object' && bars[0]!.time > initialRange.from) {
+                    const maxBars = Math.max(requested, 20_000);
+                    let chunks = 0;
+                    while (bars.length < maxBars && bars[0]!.time > initialRange.from && chunks < 10) {
+                        chunks += 1;
+                        try {
+                            const older = await this.feed.loadRange(market, { to: bars[0]!.time - 1, limit: 1000 });
+                            if (this.generation !== gen) return;
+                            const prevOldest = bars[0]!.time;
+                            const prefix = older.filter((b) => b.time < prevOldest);
+                            if (prefix.length === 0) break;
+                            bars = [...prefix, ...bars];
+                        } catch {
+                            break;
+                        }
+                    }
+                }
+                if (carryTarget !== null) {
+                    while (bars[0]!.time > carryTarget && bars.length < requested) {
+                        try {
+                            const older = await this.feed.loadRange(market, { to: bars[0]!.time, limit: CHUNK_BARS + 1 });
+                            if (this.generation !== gen) return;
+                            const prevOldest = bars[0]!.time;
+                            const prefix = older.filter((b) => b.time < prevOldest);
+                            if (prefix.length === 0) break;
+                            bars = [...prefix, ...bars];
+                        } catch {
+                            break;
+                        }
                     }
                 }
             }
@@ -968,10 +984,11 @@ private replayBackfillTarget: number | null = null;
             if (replayCarry) {
                 // A replay that began within the already-loaded window does not normally
                 // borrow depth. This preload does, so retain the user's actual setting for
-                // both a normal replay exit and a stop during the switch.
+                // both a normal replay exit and a stop during the switch. Include 500 bars of
+                // pre-cut history so sub-5m transitions (1m/2m/3m) land with usable context.
                 this.replayDepth ??= { bars: m.bars };
                 const replayFrom = replayCarry.revealedEnd - this.barIntervalMs();
-                const replayBars = Math.min(Math.ceil((Date.now() - replayFrom) / this.barIntervalMs()) + 50, 25_000);
+                const replayBars = Math.min(Math.ceil((Date.now() - replayFrom) / this.barIntervalMs()) + 500, 60_000);
                 if (replayBars > (m.bars ?? 500)) m.bars = replayBars;
             }
             // Carrying the window is not enough — the incoming series must REACH it, or
@@ -1449,6 +1466,9 @@ replayStepBack(): boolean {
         const keep = depth.bars ?? 500;
         if (this.rawBars.length > keep) {
             this.setBarSeries(this.rawBars.slice(-keep));
+            this.restartBarConsumers({ blank: false });
+        } else if (this.rawBars.length > 0 && this.bars.length === 0) {
+            this.setBarSeries(this.rawBars);
             this.restartBarConsumers({ blank: false });
         }
     }
