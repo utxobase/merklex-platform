@@ -9,12 +9,19 @@ import { textOf } from '../core/i18n/text';
 import type { MessageArgs, MessageLike, Translator } from '../core/i18n/types';
 import { injectChromeStyles } from '../ui/chromeStyles';
 import { registerSidePanel, type SidePanelDescriptor, type SidePanelHandle, type WidgetContext } from './contributions';
+import { defaultGenerateGeminiContent, readStoredGeminiApiKey, readStoredGeminiModel } from './gemini';
 
 function registerEventsIcon(): void {
     if (!iconMarkup('events')) {
         registerIcon(
             'events',
             svg16('<rect x="2" y="3" width="12" height="11" rx="1.4"/><path d="M5 1.8v2.4M11 1.8v2.4M2 6.5h12"/><circle cx="5.5" cy="9.8" r="0.9" fill="currentColor" stroke="none"/><circle cx="8" cy="9.8" r="0.9" fill="currentColor" stroke="none"/><circle cx="10.5" cy="9.8" r="0.9" fill="currentColor" stroke="none"/>'),
+        );
+    }
+    if (!iconMarkup('refresh')) {
+        registerIcon(
+            'refresh',
+            svg16('<path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.65"/><path d="M13.5 2.5v3h-3"/>'),
         );
     }
 }
@@ -211,6 +218,29 @@ const CSS_TEXT = css`@layer vela.chrome {
     border-radius: 50%;
     background: ${t.up};
 }
+.vela-ev-dot[data-ai='1'] {
+    background: ${t.accent};
+}
+.vela-ev-foot-r {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+.vela-ev-refresh {
+    all: unset;
+    box-sizing: border-box;
+    width: 22px;
+    height: 22px;
+    border-radius: ${t.radius.sm};
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: ${t.fg.muted};
+    cursor: pointer;
+    transition: background ${t.dur.fast} ${t.ease}, color ${t.dur.fast} ${t.ease};
+}
+.vela-ev-refresh:hover { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-ev-refresh svg { width: 13px; height: 13px; }
 .vela-ev-tz {
     all: unset;
     cursor: pointer;
@@ -240,6 +270,11 @@ const TEXT = {
     earlierWeek: msg('widget.events.earlierWeek', 'Earlier this week'),
     today: msg('widget.events.today', 'Today'),
     live: msg('widget.events.live', 'Live'),
+    geminiSync: msg('widget.events.geminiSync', 'Gemini AI · 6h sync'),
+    updating: msg('widget.events.updating', 'Updating…'),
+    refresh: msg('widget.events.refresh', 'Refresh events'),
+    utc: msg('widget.events.utc', 'UTC'),
+    local: msg('widget.events.local', 'Local'),
     empty: msg('widget.events.empty', 'No upcoming events in this filter.'),
 };
 
@@ -264,9 +299,19 @@ export interface EconomicEvent {
     actual?: string;
 }
 
+/** Default Gemini AI & background calendar sync cadence: 6 hours in milliseconds. */
+export const EVENTS_AI_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const EVENTS_AI_CACHE_STORAGE = 'vela-events-ai-cache-v1';
+
 export interface EventsPanelOptions {
-    /** Custom live event fetcher (defaults to computed upcoming BTC/FOMC schedule + Nasdaq earnings relay). */
+    /** Custom live event fetcher (defaults to computed upcoming BTC/FOMC schedule + Nasdaq earnings + Gemini AI 6h sync). */
     fetchEvents?: (signal?: AbortSignal) => Promise<EconomicEvent[]>;
+    /** Optional Gemini API key used for 6-hour AI calendar refreshes (falls back to saved browser Gemini key). */
+    geminiApiKey?: string;
+    /** Auto-update cadence in ms (defaults to 6 hours; pass `0` to disable background timer). */
+    refreshIntervalMs?: number;
+    /** Optional Gemini generator override for tests or custom proxies. */
+    generateGeminiEvents?: (params: { apiKey: string; model: string; now: number; signal?: AbortSignal }) => Promise<string>;
 }
 
 const MS_DAY = 86_400_000;
@@ -595,6 +640,160 @@ export async function fetchDefaultEvents(signal?: AbortSignal): Promise<Economic
     return merged;
 }
 
+interface EventsAiCache {
+    updatedAt: number;
+    events: EconomicEvent[];
+}
+
+function readEventsAiCache(): EventsAiCache | null {
+    try {
+        if (typeof localStorage === 'undefined' || typeof localStorage.getItem !== 'function') return null;
+        const raw = localStorage.getItem(EVENTS_AI_CACHE_STORAGE);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as Partial<EventsAiCache>;
+        if (typeof parsed.updatedAt !== 'number' || !Array.isArray(parsed.events)) return null;
+        return {
+            updatedAt: parsed.updatedAt,
+            events: parsed.events.filter(
+                (e): e is EconomicEvent =>
+                    Boolean(e) &&
+                    typeof e.title === 'string' &&
+                    typeof e.time === 'number' &&
+                    Number.isFinite(e.time),
+            ),
+        };
+    } catch {
+        return null;
+    }
+}
+
+function writeEventsAiCache(cache: EventsAiCache): void {
+    try {
+        if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+            localStorage.setItem(EVENTS_AI_CACHE_STORAGE, JSON.stringify(cache));
+        }
+    } catch {
+        /* ignore storage errors */
+    }
+}
+
+/** Parse structured Gemini JSON calendar output into normalized `EconomicEvent` entries. */
+export function parseGeminiEvents(rawText: string, now = Date.now()): EconomicEvent[] {
+    const cleaned = rawText
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/```\s*$/i, '')
+        .trim();
+    const startIdx = cleaned.indexOf('[');
+    const endIdx = cleaned.lastIndexOf(']');
+    if (startIdx < 0 || endIdx <= startIdx) return [];
+
+    let list: unknown;
+    try {
+        list = JSON.parse(cleaned.slice(startIdx, endIdx + 1));
+    } catch {
+        return [];
+    }
+    if (!Array.isArray(list)) return [];
+
+    const out: EconomicEvent[] = [];
+    const seen = new Set<string>();
+    const minTime = now - 7 * MS_DAY;
+    for (let i = 0; i < list.length && out.length < 24; i += 1) {
+        const raw = list[i];
+        if (!raw || typeof raw !== 'object') continue;
+        const r = raw as Record<string, unknown>;
+        const title = typeof r.title === 'string' ? r.title.trim() : '';
+        if (!title) continue;
+
+        let ts: number | null = null;
+        if (typeof r.time === 'number' && Number.isFinite(r.time)) {
+            ts = r.time > 1e12 ? r.time : r.time * 1000;
+        } else {
+            const iso = typeof r.time === 'string' ? r.time : typeof r.timeIso === 'string' ? r.timeIso : '';
+            if (iso) {
+                const parsed = Date.parse(iso);
+                if (Number.isFinite(parsed)) ts = parsed;
+            }
+        }
+        if (ts == null || ts < minTime) continue;
+
+        const rawCat = typeof r.category === 'string' ? r.category.toLowerCase() : '';
+        const category: EconomicEvent['category'] =
+            rawCat === 'earnings' || rawCat === 'expiries' || rawCat === 'dividends' ? rawCat : 'macro';
+        const rawImp = typeof r.impact === 'string' ? r.impact.toLowerCase() : '';
+        const impact: EventImpact = rawImp === 'high' ? 'high' : rawImp === 'low' ? 'low' : 'medium';
+        const subtitle = typeof r.subtitle === 'string' && r.subtitle.trim() ? r.subtitle.trim() : 'Gemini AI calendar';
+        const symbol = typeof r.symbol === 'string' && r.symbol.trim() ? r.symbol.trim().toUpperCase() : undefined;
+        const actual = typeof r.actual === 'string' && r.actual.trim() ? r.actual.trim() : undefined;
+        const btc = typeof r.btc === 'boolean' ? r.btc : category === 'expiries' || /BTC|Bitcoin|FOMC|CPI|PCE|NFP|Fed/i.test(title);
+        const dayStamp = new Date(ts).toISOString().slice(0, 10);
+        const dedupeKey = `${title.toLowerCase()}|${dayStamp}`;
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+
+        out.push({
+            id: typeof r.id === 'string' && r.id.trim() ? r.id.trim() : `gemini-${ts}-${i}`,
+            title,
+            subtitle,
+            category,
+            impact,
+            ...(btc ? { btc: true } : {}),
+            ...(symbol ? { symbol } : {}),
+            ...(actual ? { actual } : {}),
+            time: ts,
+        });
+    }
+    return out;
+}
+
+/** Query Gemini AI for upcoming macro, BTC expiry, earnings, and dividend events. */
+export async function fetchGeminiEvents(params: {
+    apiKey: string;
+    model?: string;
+    now?: number;
+    signal?: AbortSignal;
+    generate?: (args: { apiKey: string; model: string; now: number; signal?: AbortSignal }) => Promise<string>;
+}): Promise<EconomicEvent[]> {
+    const apiKey = params.apiKey.trim();
+    if (!apiKey) return [];
+    const now = params.now ?? Date.now();
+    const model = params.model || readStoredGeminiModel();
+    const todayIso = new Date(now).toISOString();
+    const prompt = [
+        `Current UTC timestamp: ${todayIso}.`,
+        'Return ONLY a raw JSON array (no markdown prose) of the 12-18 most important upcoming financial and crypto market events over the next 14 days.',
+        'Include US macro releases (CPI, PPI, NFP, FOMC, GDP, jobless claims), Bitcoin/crypto options & futures expiries, and major equity earnings or ex-dividend dates.',
+        'Each item must have: {"title":string,"subtitle":string,"category":"macro"|"earnings"|"expiries"|"dividends","impact":"high"|"medium"|"low","btc":boolean,"symbol"?:string,"time":ISO8601_UTC_string,"actual"?:string}.',
+    ].join('\n');
+
+    const raw = params.generate
+        ? await params.generate({ apiKey, model, now, signal: params.signal })
+        : await defaultGenerateGeminiContent({
+              apiKey,
+              model,
+              messages: [{ role: 'user', text: prompt }],
+              systemInstruction: 'Respond exclusively with a valid JSON array matching the requested schema.',
+              signal: params.signal,
+          });
+    return parseGeminiEvents(raw, now);
+}
+
+/** Merge Gemini AI events with live calendar feeds without duplicating entries on the same day. */
+function mergeEventLists(aiEvents: readonly EconomicEvent[], baseEvents: readonly EconomicEvent[]): EconomicEvent[] {
+    if (aiEvents.length === 0) return [...baseEvents];
+    const seen = new Set<string>();
+    const out: EconomicEvent[] = [];
+    for (const ev of [...aiEvents, ...baseEvents]) {
+        const day = new Date(ev.time).toISOString().slice(0, 10);
+        const key = `${ev.title.toLowerCase()}|${day}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(ev);
+    }
+    return out;
+}
+
 function impactGaugeSvg(doc: Document, impact: EventImpact): SVGSVGElement {
     const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('viewBox', '0 0 20 12');
@@ -624,6 +823,9 @@ class EventsPanelView {
     private readonly catBtns = new Map<EventsCategory, HTMLButtonElement>();
     private readonly listEl: HTMLElement;
     private readonly sortBtn: HTMLButtonElement;
+    private readonly liveDotEl: HTMLElement;
+    private readonly liveTxtEl: HTMLElement;
+    private readonly refreshBtn: HTMLButtonElement;
     private readonly tzBtn: HTMLButtonElement;
     private scope: EventsScope = 'all';
     private category: EventsCategory = 'all';
@@ -632,12 +834,19 @@ class EventsPanelView {
     private earlierOpen = false;
     private events: EconomicEvent[] = [];
     private abort: AbortController | null = null;
+    private pollTimer: ReturnType<typeof setInterval> | null = null;
+    private lastAiUpdateAt = 0;
+    private aiActive = false;
+    private loading = false;
+    private readonly intervalMs: number;
 
     constructor(
         private readonly ctx: WidgetContext,
         host: HTMLElement,
         private readonly fetchEvents: (signal?: AbortSignal) => Promise<EconomicEvent[]>,
+        private readonly opts: EventsPanelOptions = {},
     ) {
+        this.intervalMs = opts.refreshIntervalMs ?? EVENTS_AI_REFRESH_INTERVAL_MS;
         this.doc = host.ownerDocument;
         injectChromeStyles(STYLE_ID, CSS_TEXT, this.doc);
         host.style.padding = '0';
@@ -722,33 +931,55 @@ class EventsPanelView {
         footer.className = 'vela-ev-footer';
         const live = this.doc.createElement('span');
         live.className = 'vela-ev-live';
-        const dot = this.doc.createElement('span');
-        dot.className = 'vela-ev-dot';
-        const liveTxt = this.doc.createElement('span');
-        liveTxt.textContent = this.t(TEXT.live);
-        live.append(dot, liveTxt);
+        this.liveDotEl = this.doc.createElement('span');
+        this.liveDotEl.className = 'vela-ev-dot';
+        this.liveTxtEl = this.doc.createElement('span');
+        this.liveTxtEl.textContent = this.t(TEXT.live);
+        live.append(this.liveDotEl, this.liveTxtEl);
+
+        const footRight = this.doc.createElement('span');
+        footRight.className = 'vela-ev-foot-r';
+
+        this.refreshBtn = this.doc.createElement('button');
+        this.refreshBtn.type = 'button';
+        this.refreshBtn.className = 'vela-ev-refresh';
+        this.refreshBtn.setAttribute('aria-label', this.t(TEXT.refresh));
+        this.refreshBtn.title = this.t(TEXT.refresh);
+        this.refreshBtn.appendChild(iconEl('refresh', this.doc));
+        this.refreshBtn.addEventListener('click', () => {
+            void this.load(true);
+        });
 
         this.tzBtn = this.doc.createElement('button');
         this.tzBtn.type = 'button';
         this.tzBtn.className = 'vela-ev-tz';
-        this.tzBtn.textContent = 'UTC';
+        this.tzBtn.textContent = this.t(TEXT.utc);
         this.tzBtn.addEventListener('click', () => {
             this.useUtc = !this.useUtc;
-            this.tzBtn.textContent = this.useUtc ? 'UTC' : 'Local';
+            this.tzBtn.textContent = this.t(this.useUtc ? TEXT.utc : TEXT.local);
             this.renderList();
         });
-        footer.append(live, this.tzBtn);
+        footRight.append(this.refreshBtn, this.tzBtn);
+        footer.append(live, footRight);
 
         this.root.append(head, cols, this.listEl, footer);
         host.appendChild(this.root);
 
         this.events = buildScheduledEvents();
+        this.syncFooterStatus();
         this.renderList();
-        void this.load();
+        void this.load(false);
+        if (this.intervalMs > 0) {
+            this.pollTimer = setInterval(() => {
+                void this.load(true);
+            }, this.intervalMs);
+        }
     }
 
     onOpen(): void {
-        void this.load();
+        const now = Date.now();
+        const due = this.intervalMs > 0 && now - this.lastAiUpdateAt >= this.intervalMs;
+        if (due || this.events.length === 0) void this.load(due);
     }
 
     relocalize(): void {
@@ -761,30 +992,93 @@ class EventsPanelView {
         this.catBtns.get('expiries')!.textContent = this.t(TEXT.catExpiries);
         this.catBtns.get('dividends')!.textContent = this.t(TEXT.catDividends);
         this.sortBtn.textContent = `${this.t(TEXT.colTime)} ${this.sortAsc ? '↑' : '↓'}`;
+        this.refreshBtn.setAttribute('aria-label', this.t(TEXT.refresh));
+        this.refreshBtn.title = this.t(TEXT.refresh);
+        this.tzBtn.textContent = this.t(this.useUtc ? TEXT.utc : TEXT.local);
+        this.syncFooterStatus();
         this.renderList();
     }
 
     destroy(): void {
+        if (this.pollTimer !== null) {
+            clearInterval(this.pollTimer);
+            this.pollTimer = null;
+        }
         this.abort?.abort();
         this.abort = null;
         this.root.remove();
+    }
+
+    private syncFooterStatus(): void {
+        this.liveDotEl.dataset.ai = this.aiActive ? '1' : '0';
+        this.liveTxtEl.textContent = this.loading
+            ? this.t(TEXT.updating)
+            : this.aiActive
+              ? this.t(TEXT.geminiSync)
+              : this.t(TEXT.live);
+    }
+
+    private resolveGeminiKey(): string {
+        return readStoredGeminiApiKey() || (this.opts.geminiApiKey ?? '').trim();
     }
 
     private t(text: MessageLike, values?: MessageArgs): string {
         return textOf(this.ctx.i18n ?? null, text, values);
     }
 
-    private async load(): Promise<void> {
+    private async load(forceAi: boolean): Promise<void> {
         this.abort?.abort();
         const ctrl = new AbortController();
         this.abort = ctrl;
+        this.loading = true;
+        this.syncFooterStatus();
         try {
             const loaded = await this.fetchEvents(ctrl.signal);
             if (ctrl.signal.aborted) return;
-            this.events = loaded;
+
+            let aiEvents: EconomicEvent[] = [];
+            const explicitFetcherOnly =
+                Boolean(this.opts.fetchEvents) && !this.opts.geminiApiKey && !this.opts.generateGeminiEvents;
+            const apiKey = explicitFetcherOnly ? '' : this.resolveGeminiKey();
+            if (apiKey) {
+                const now = Date.now();
+                const cached = readEventsAiCache();
+                const cacheFresh = !forceAi && cached && this.intervalMs > 0 && now - cached.updatedAt < this.intervalMs;
+                if (cacheFresh && cached.events.length > 0) {
+                    aiEvents = cached.events;
+                    this.lastAiUpdateAt = cached.updatedAt;
+                    this.aiActive = true;
+                } else {
+                    try {
+                        aiEvents = await fetchGeminiEvents({
+                            apiKey,
+                            now,
+                            signal: ctrl.signal,
+                            generate: this.opts.generateGeminiEvents,
+                        });
+                        if (ctrl.signal.aborted) return;
+                        if (aiEvents.length > 0) {
+                            this.lastAiUpdateAt = now;
+                            this.aiActive = true;
+                            writeEventsAiCache({ updatedAt: now, events: aiEvents });
+                        }
+                    } catch (err) {
+                        if ((err as { name?: string })?.name === 'AbortError') return;
+                        if (cached?.events.length) aiEvents = cached.events;
+                    }
+                }
+            } else {
+                this.aiActive = false;
+            }
+
+            this.events = mergeEventLists(aiEvents, loaded);
             this.renderList();
         } catch (err) {
             if ((err as { name?: string })?.name === 'AbortError') return;
+        } finally {
+            if (this.abort === ctrl) this.abort = null;
+            this.loading = false;
+            this.syncFooterStatus();
         }
     }
 
@@ -937,7 +1231,7 @@ export function registerEventsPanel(opts: EventsPanelOptions = {}): () => void {
         minWidth: 270,
         maxWidth: 560,
         mount(ctx: WidgetContext, body: HTMLElement): SidePanelHandle {
-            const view = new EventsPanelView(ctx, body, fetchEvents);
+            const view = new EventsPanelView(ctx, body, fetchEvents, opts);
             return {
                 onOpen: () => {
                     view.relocalize();

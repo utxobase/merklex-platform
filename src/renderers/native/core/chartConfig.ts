@@ -90,6 +90,16 @@ export interface CandleStyle {
     wickDownColor: string | null;
 }
 
+/** Hollow-candle style — its own customizable colors, borders, wicks, and direction rule. */
+export interface HollowCandleStyle extends CandleStyle {
+    /** `null` ⇒ inherit the chart up color. */
+    upColor: string | null;
+    /** `null` ⇒ inherit the chart down color. */
+    downColor: string | null;
+    /** True (default): compare close vs previous bar's close for up/down color; false: close >= open. */
+    colorByPrevClose: boolean;
+}
+
 /**
  * Per-price-style cosmetics — each chart type carries its OWN colors and does NOT
  * inherit from another style. A `null` color is the style's "use the chart's
@@ -196,6 +206,7 @@ export interface ChartStyle {
     separatorColor: string | null;
     crosshair: CrosshairStyle;
     candle: CandleStyle;
+    hollow: HollowCandleStyle;
     bars: BarsStyle;
     line: LineSeriesStyle;
     area: AreaSeriesStyle;
@@ -237,6 +248,18 @@ export function defaultChartStyle(): ChartStyle {
             wickVisible: true,
             wickUpColor: null,
             wickDownColor: null,
+        },
+        hollow: {
+            upColor: null,
+            downColor: null,
+            bodyVisible: true,
+            borderVisible: true,
+            borderUpColor: null,
+            borderDownColor: null,
+            wickVisible: true,
+            wickUpColor: null,
+            wickDownColor: null,
+            colorByPrevClose: true,
         },
         bars: { upColor: null, downColor: null },
         line: { color: SERIES_LINE, width: 2 },
@@ -347,6 +370,19 @@ export interface ChartConfig {
         wickUpColor: string;
         wickDownColor: string;
     };
+    /** Hollow-candle style — its own customizable up/down/border/wick settings. */
+    hollow: {
+        upColor: string;
+        downColor: string;
+        bodyVisible: boolean;
+        borderVisible: boolean;
+        borderUpColor: string;
+        borderDownColor: string;
+        wickVisible: boolean;
+        wickUpColor: string;
+        wickDownColor: string;
+        colorByPrevClose: boolean;
+    };
     /** OHLC-bars style — its own up/down (independent of the candle body colors). */
     bars: {
         upColor: string;
@@ -418,7 +454,7 @@ export interface ChartConfig {
 const LINE_STYLES: readonly LineStyle[] = ['solid', 'dashed', 'dotted'];
 /** The library's own price styles, in picker order — {@link priceStyleIds} appends the
  *  SDK-registered chart types after these, so UIs can group the two families. */
-export const BUILTIN_PRICE_STYLES: readonly PriceStyle[] = ['candles', 'bars', 'line', 'linemarkers', 'stepline', 'area', 'baseline', 'columns', 'heikinashi'];
+export const BUILTIN_PRICE_STYLES: readonly PriceStyle[] = ['candles', 'hollow', 'bars', 'line', 'linemarkers', 'stepline', 'area', 'baseline', 'columns', 'heikinashi'];
 
 /** Base price-series painting for a style: built-ins paint themselves; a plugin type
  *  may declare `basePainting: 'none'` to suppress candles under its layer. */
@@ -667,7 +703,7 @@ export function columnsColorFollower(prev: CandleColors, next: CandleColors): <C
 export function followThemeColors(config: ChartConfig, prev: CandleColors, next: CandleColors): ChartConfig {
     const follow = themeColorFollower(prev, next);
     const followColumns = columnsColorFollower(prev, next);
-    const { candles, bars, line, area, columns } = config;
+    const { candles, hollow, bars, line, area, columns } = config;
     return {
         ...config,
         candles: {
@@ -678,6 +714,15 @@ export function followThemeColors(config: ChartConfig, prev: CandleColors, next:
             borderDownColor: follow(candles.borderDownColor),
             wickUpColor: follow(candles.wickUpColor),
             wickDownColor: follow(candles.wickDownColor),
+        },
+        hollow: {
+            ...hollow,
+            upColor: follow(hollow.upColor),
+            downColor: follow(hollow.downColor),
+            borderUpColor: follow(hollow.borderUpColor),
+            borderDownColor: follow(hollow.borderDownColor),
+            wickUpColor: follow(hollow.wickUpColor),
+            wickDownColor: follow(hollow.wickDownColor),
         },
         bars: { upColor: follow(bars.upColor), downColor: follow(bars.downColor) },
         line: { ...line, color: follow(line.color) },
@@ -770,6 +815,7 @@ export function mergeConfig(base: ChartConfig, patch: unknown): ChartConfig {
     const marks = asObject(p.marks);
     const markGroups = asObject(marks.groups);
     const candles = asObject(p.candles);
+    const hollow = asObject(p.hollow);
     const bars = asObject(p.bars);
     const line = asObject(p.line);
     const area = asObject(p.area);
@@ -864,6 +910,18 @@ export function mergeConfig(base: ChartConfig, patch: unknown): ChartConfig {
             wickVisible: isBool(candles.wickVisible) ? candles.wickVisible : base.candles.wickVisible,
             wickUpColor: isColor(candles.wickUpColor) ? candles.wickUpColor : base.candles.wickUpColor,
             wickDownColor: isColor(candles.wickDownColor) ? candles.wickDownColor : base.candles.wickDownColor,
+        },
+        hollow: {
+            upColor: isColor(hollow.upColor) ? hollow.upColor : base.hollow.upColor,
+            downColor: isColor(hollow.downColor) ? hollow.downColor : base.hollow.downColor,
+            bodyVisible: isBool(hollow.bodyVisible) ? hollow.bodyVisible : base.hollow.bodyVisible,
+            borderVisible: isBool(hollow.borderVisible) ? hollow.borderVisible : base.hollow.borderVisible,
+            borderUpColor: isColor(hollow.borderUpColor) ? hollow.borderUpColor : base.hollow.borderUpColor,
+            borderDownColor: isColor(hollow.borderDownColor) ? hollow.borderDownColor : base.hollow.borderDownColor,
+            wickVisible: isBool(hollow.wickVisible) ? hollow.wickVisible : base.hollow.wickVisible,
+            wickUpColor: isColor(hollow.wickUpColor) ? hollow.wickUpColor : base.hollow.wickUpColor,
+            wickDownColor: isColor(hollow.wickDownColor) ? hollow.wickDownColor : base.hollow.wickDownColor,
+            colorByPrevClose: isBool(hollow.colorByPrevClose) ? hollow.colorByPrevClose : base.hollow.colorByPrevClose,
         },
         bars: {
             upColor: isColor(bars.upColor) ? bars.upColor : base.bars.upColor,

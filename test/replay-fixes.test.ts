@@ -2,6 +2,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 (globalThis as { CSS?: unknown }).CSS ??= { escape: (v: string) => v };
+(globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+};
 
 import { Vela } from '../src/index';
 import { BinanceProvider } from '../src/data/providers/binance/BinanceProvider';
@@ -382,5 +387,67 @@ describe('Replay pause/resume and higher-to-lower timeframe fixes', () => {
         await flush();
         expect(chart.replay.state.active).toBe(false);
         expect(renderer.bars.length).toBeGreaterThan(0);
+    });
+
+    it('keeps play/pause button node stable and pauses/resumes cleanly at 20x speed', async () => {
+        const feed = new ProgressiveFeed();
+        const renderer = new SpyRenderer();
+        const chart = new Vela(
+            document.createElement('div'),
+            { symbol: 'BTCUSDT', timeframe: '60', bars: 120, live: false, volume: false },
+            { renderer, dataFeed: feed },
+        );
+        cleanup.push(() => chart.destroy());
+        await chart.ready();
+
+        const host = document.createElement('div');
+        host.className = 'vela-ui';
+        document.body.append(host);
+        const replay = new WorkspaceReplay({
+            cells: () => [{ id: 'c1', chart }],
+            activeId: () => 'c1',
+            onCells: () => () => undefined,
+        });
+        cleanup.push(() => replay.destroy());
+
+        const bar = new BarReplayBar(host, { replay, cells: () => [{ id: 'c1', chart, host }] });
+        cleanup.push(() => bar.destroy());
+        await bar.open();
+
+        // Select 20x (50ms) from the speed menu
+        const speedBtn = bar.el.querySelector<HTMLButtonElement>('.vela-bar-replay-speed')!;
+        speedBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+        speedBtn.click();
+        await flush();
+        const item20x = host.querySelector<HTMLElement>('[data-slot~="dropdown-menu-item"][data-vei-id="20"]');
+        expect(item20x).toBeTruthy();
+        item20x!.click();
+        await flush();
+        expect(speedBtn.textContent).toBe('20x');
+
+        // Spacebar resumes playback at 20x even right after picking from the speed menu
+        document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', bubbles: true, cancelable: true }));
+        expect(replay.state.playing).toBe(true);
+        expect(replay.state.intervalMs).toBe(50);
+
+        const playBtn = bar.el.querySelector<HTMLButtonElement>('.vela-bar-replay-btn[aria-label="Pause"]')!;
+        const pauseIcon = playBtn.firstElementChild;
+        expect(pauseIcon).toBeTruthy();
+
+        // Wait through multiple 50ms replay ticks; the icon node must not be replaced mid-playback
+        await new Promise((r) => setTimeout(r, 170));
+        expect(playBtn.firstElementChild).toBe(pauseIcon);
+
+        // Clicking Pause stops playback; clicking again resumes at 20x
+        playBtn.click();
+        expect(replay.state.playing).toBe(false);
+        expect(playBtn.getAttribute('aria-label')).toBe('Play');
+
+        playBtn.click();
+        expect(replay.state.playing).toBe(true);
+        expect(replay.state.intervalMs).toBe(50);
+
+        replay.pause();
+        expect(replay.state.playing).toBe(false);
     });
 });

@@ -61,6 +61,8 @@ const TEXT = {
     chartType: msg('chart.settings.chartType', 'Chart type'),
     type: msg('chart.settings.type', 'Type'),
     candles: msg('chart.settings.candles', 'Candles'),
+    hollow: msg('chart.settings.hollow', 'Hollow candles'),
+    colorByPrevClose: msg('chart.settings.colorByPrevClose', 'Color based on previous close'),
     body: msg('chart.settings.body', 'Body'),
     borders: msg('chart.settings.borders', 'Borders'),
     wick: msg('chart.settings.wick', 'Wick'),
@@ -625,6 +627,25 @@ export class SettingsDialog {
         candles.append(sid(this.numberRow(TEXT.spacing, config.series.spacing, 0.1, 10, 0.1, (v) => this.emit({ series: { spacing: v } })), 'symbol.style.candles.spacing'));
         groups.candles = candles;
         body.append(candles);
+
+        const hollow = sid(this.group(), 'symbol.style.hollow');
+        hollow.append(this.sectionTitle(TEXT.hollow));
+        hollow.append(sid(this.toggleRow(TEXT.body, config.hollow.bodyVisible, (v) => this.emit({ hollow: { bodyVisible: v } }), [
+            this.swatch(config.hollow.upColor, (v) => this.emit({ hollow: { upColor: v } })),
+            this.swatch(config.hollow.downColor, (v) => this.emit({ hollow: { downColor: v } })),
+        ]), 'symbol.style.hollow.body'));
+        hollow.append(sid(this.toggleRow(TEXT.borders, config.hollow.borderVisible, (v) => this.emit({ hollow: { borderVisible: v } }), [
+            this.swatch(config.hollow.borderUpColor, (v) => this.emit({ hollow: { borderUpColor: v } })),
+            this.swatch(config.hollow.borderDownColor, (v) => this.emit({ hollow: { borderDownColor: v } })),
+        ]), 'symbol.style.hollow.borders'));
+        hollow.append(sid(this.toggleRow(TEXT.wick, config.hollow.wickVisible, (v) => this.emit({ hollow: { wickVisible: v } }), [
+            this.swatch(config.hollow.wickUpColor, (v) => this.emit({ hollow: { wickUpColor: v } })),
+            this.swatch(config.hollow.wickDownColor, (v) => this.emit({ hollow: { wickDownColor: v } })),
+        ]), 'symbol.style.hollow.wick'));
+        hollow.append(sid(this.boolRow(TEXT.colorByPrevClose, config.hollow.colorByPrevClose, (v) => this.emit({ hollow: { colorByPrevClose: v } })), 'symbol.style.hollow.prev-close'));
+        hollow.append(sid(this.numberRow(TEXT.spacing, config.series.spacing, 0.1, 10, 0.1, (v) => this.emit({ series: { spacing: v } })), 'symbol.style.hollow.spacing'));
+        groups.hollow = hollow;
+        body.append(hollow);
 
         const bars = sid(this.group(), 'symbol.style.bars');
         bars.append(this.sectionTitle(TEXT.bars));

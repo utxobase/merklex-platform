@@ -1850,7 +1850,18 @@ export class ChartCell {
 
     /** The picker's library rows: supported natives first (see {@link supportedNatives}),
      *  then the manifest in the host's own order. */
-    libraryRows(): Array<{ name: string; aliases?: string[]; language?: string; category?: string; native?: boolean; nativeType?: string; beta?: boolean }> {
+    libraryRows(): Array<{
+        name: string;
+        aliases?: string[];
+        language?: string;
+        category?: string;
+        native?: boolean;
+        nativeType?: string;
+        beta?: boolean;
+        community?: boolean;
+        author?: string;
+        description?: string;
+    }> {
         return [
             ...this.supportedNatives().map((n) => ({
                 name: n.title,
@@ -1860,7 +1871,14 @@ export class ChartCell {
                 nativeType: n.type,
                 beta: n.beta,
             })),
-            ...this.manifest.map((e) => ({ name: e.name, language: e.language, category: e.category })),
+            ...this.manifest.map((e) => ({
+                name: e.name,
+                language: e.language,
+                category: e.category,
+                ...(e.community ? { community: true } : {}),
+                ...(e.author ? { author: e.author } : {}),
+                ...(e.description ? { description: e.description } : {}),
+            })),
         ];
     }
 

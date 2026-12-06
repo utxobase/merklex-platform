@@ -6,6 +6,7 @@ import { chartType } from './registry';
 /** The built-in styles' names. A registered chart type names itself (`label`). */
 export const PRICE_STYLE_LABELS: Readonly<Record<string, MessageLike>> = {
     candles: msg('chart.priceStyle.candles', 'Candles'),
+    hollow: msg('chart.priceStyle.hollow', 'Hollow candles'),
     bars: msg('chart.priceStyle.bars', 'Bars'),
     line: msg('chart.priceStyle.line', 'Line'),
     linemarkers: msg('chart.priceStyle.linemarkers', 'Line with markers'),

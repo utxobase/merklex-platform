@@ -37,11 +37,35 @@ plot(val, "SMA", color=color.blue, linewidth=2)
         expect(prog.plots[0]?.title).toBe('SMA');
     });
 
-    it('parses all community scripts without throwing', () => {
+    it('parses and executes all community scripts without throwing', async () => {
+        expect(COMMUNITY_SCRIPTS.length).toBeGreaterThanOrEqual(30);
+        const engine = new PineScriptEngine();
+        const bars = Array.from({ length: 220 }, (_, i) => ({
+            time: 1_700_000_000_000 + i * 3_600_000,
+            open: 100 + Math.sin(i / 5) * 4,
+            high: 105 + Math.sin(i / 5) * 4,
+            low: 95 + Math.sin(i / 5) * 4,
+            close: 102 + Math.cos(i / 6) * 4,
+            volume: 1000 + (i % 7) * 150,
+        }));
         for (const cs of COMMUNITY_SCRIPTS) {
             const prog = parsePineScript(cs.script);
             expect(prog.title).toBeDefined();
             expect(prog.plots.length).toBeGreaterThan(0);
+
+            const prep = await engine.prepare(cs.script);
+            const onModel = vi.fn();
+            const onError = vi.fn();
+            const session = engine.execute(
+                { prepared: prep, market: { symbol: 'BTCUSDT', timeframe: '60' }, bars, mode: 'static' },
+                { onModel, onError },
+            );
+            session.stop();
+            expect(onError).not.toHaveBeenCalled();
+            expect(onModel).toHaveBeenCalledTimes(1);
+            const model = onModel.mock.calls[0]![0];
+            expect(model.series.length).toBeGreaterThan(0);
+            expect(model.series[0].points.some((p: { value: number | null }) => p.value != null)).toBe(true);
         }
     });
 

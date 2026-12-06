@@ -287,7 +287,7 @@ export function parsePineScript(source: string): PineProgram {
             const varName = inputMatch[1]!;
             // `options=[...]`, `group=...` and similar UI-only arguments are valid Pine,
             // but are deliberately outside this small evaluator. Parse only the default
-            // value; the rest remains available to TradingView/full Pine engines.
+            // value; the rest remains available to full Pine engines.
             let defValNode: PineNode | undefined;
             try {
                 defValNode = new PineExprParser(firstPineArgument(inputMatch[2]!)).parse();
@@ -577,6 +577,82 @@ function lowest(src: Series, length: number): Series {
     return out;
 }
 
+function wma(src: Series, length: number): Series {
+    const out: Series = [];
+    const norm = (length * (length + 1)) / 2;
+    for (let i = 0; i < src.length; i++) {
+        if (i < length - 1) {
+            out.push(null);
+            continue;
+        }
+        let sum = 0;
+        let valid = true;
+        for (let j = 0; j < length; j++) {
+            const v = src[i - length + 1 + j];
+            if (v == null) {
+                valid = false;
+                break;
+            }
+            sum += v * (j + 1);
+        }
+        out.push(valid ? sum / norm : null);
+    }
+    return out;
+}
+
+function vwma(src: Series, volume: Series, length: number): Series {
+    const out: Series = [];
+    for (let i = 0; i < src.length; i++) {
+        if (i < length - 1) {
+            out.push(null);
+            continue;
+        }
+        let num = 0;
+        let den = 0;
+        for (let j = i - length + 1; j <= i; j++) {
+            const v = src[j];
+            const vol = volume[j] ?? 0;
+            if (v != null) {
+                num += v * vol;
+                den += vol;
+            }
+        }
+        out.push(den > 0 ? num / den : null);
+    }
+    return out;
+}
+
+function changeSeries(src: Series, length = 1): Series {
+    const out: Series = [];
+    for (let i = 0; i < src.length; i++) {
+        const cur = src[i];
+        const prev = i >= length ? src[i - length] : null;
+        out.push(cur != null && prev != null ? cur - prev : null);
+    }
+    return out;
+}
+
+function rocSeries(src: Series, length: number): Series {
+    const out: Series = [];
+    for (let i = 0; i < src.length; i++) {
+        const cur = src[i];
+        const prev = i >= length ? src[i - length] : null;
+        out.push(cur != null && prev != null && prev !== 0 ? ((cur - prev) / prev) * 100 : null);
+    }
+    return out;
+}
+
+function cumSeries(src: Series): Series {
+    const out: Series = [];
+    let acc = 0;
+    for (let i = 0; i < src.length; i++) {
+        const v = src[i];
+        if (v != null) acc += v;
+        out.push(v != null ? acc : null);
+    }
+    return out;
+}
+
 export class PineScriptEngine implements ScriptingEngine {
     readonly language = 'pine';
     readonly capabilities = {
@@ -697,6 +773,29 @@ export class PineScriptEngine implements ScriptingEngine {
                             const len = Math.max(1, Math.round(Number(node.args[1] ? evalNode(node.args[1]) : 14)));
                             return ema(arg0Series, len);
                         }
+                        if (fn === 'rma') {
+                            const len = Math.max(1, Math.round(Number(node.args[1] ? evalNode(node.args[1]) : 14)));
+                            return rma(arg0Series, len);
+                        }
+                        if (fn === 'wma') {
+                            const len = Math.max(1, Math.round(Number(node.args[1] ? evalNode(node.args[1]) : 14)));
+                            return wma(arg0Series, len);
+                        }
+                        if (fn === 'vwma') {
+                            const len = Math.max(1, Math.round(Number(node.args[1] ? evalNode(node.args[1]) : 20)));
+                            return vwma(arg0Series, bars.map((b) => b.volume ?? 0), len);
+                        }
+                        if (fn === 'change') {
+                            const len = Math.max(1, Math.round(Number(node.args[1] ? evalNode(node.args[1]) : 1)));
+                            return changeSeries(arg0Series, len);
+                        }
+                        if (fn === 'roc') {
+                            const len = Math.max(1, Math.round(Number(node.args[1] ? evalNode(node.args[1]) : 12)));
+                            return rocSeries(arg0Series, len);
+                        }
+                        if (fn === 'cum') {
+                            return cumSeries(arg0Series);
+                        }
                         if (fn === 'rsi') {
                             const len = Math.max(1, Math.round(Number(node.args[1] ? evalNode(node.args[1]) : 14)));
                             return rsi(arg0Series, len);
@@ -719,6 +818,23 @@ export class PineScriptEngine implements ScriptingEngine {
                         }
                         if (fn === 'abs') {
                             return arg0Series.map((v) => (v != null ? Math.abs(v) : null));
+                        }
+                        if (fn === 'sqrt') {
+                            return arg0Series.map((v) => (v != null && v >= 0 ? Math.sqrt(v) : null));
+                        }
+                        if (fn === 'max' && node.args[1]) {
+                            const arg1 = evalNode(node.args[1]);
+                            return arg0Series.map((v, i) => {
+                                const b = at(arg1, i);
+                                return v != null && b != null ? Math.max(v, b) : (v ?? b);
+                            });
+                        }
+                        if (fn === 'min' && node.args[1]) {
+                            const arg1 = evalNode(node.args[1]);
+                            return arg0Series.map((v, i) => {
+                                const b = at(arg1, i);
+                                return v != null && b != null ? Math.min(v, b) : (v ?? b);
+                            });
                         }
                         return arg0Series;
                     }

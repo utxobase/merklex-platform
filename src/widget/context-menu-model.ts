@@ -27,6 +27,7 @@ const TEXT = {
     resetView: msg('widget.contextMenu.resetView', 'Reset chart view'),
     removeDrawings: msg('widget.contextMenu.removeDrawings', 'Remove drawings'),
     removeIndicators: msg('widget.contextMenu.removeIndicators', 'Remove indicators'),
+    styleSettings: msg('widget.contextMenu.styleSettings', '{style} settings…'),
     settings: msg('widget.contextMenu.settings', 'Settings…'),
 };
 
@@ -178,14 +179,29 @@ export function timeAxisItems(timezone: string, i18n?: Translator | null): MenuI
 
 /** Chart-body items. The two removals stay VISIBLE with nothing to remove — disabled, so
  *  the menu keeps its shape. */
-export function bodyItems(counts: { drawings: number; indicators: number }, i18n?: Translator | null): MenuItemDescriptor[] {
-    const t = (m: MessageDescriptor): string => textOf(i18n, m);
-    return [
+export function bodyItems(
+    counts: { drawings: number; indicators: number; style?: { label: string; icon?: string } },
+    i18n?: Translator | null,
+): MenuItemDescriptor[] {
+    const t = (m: MessageDescriptor, values?: Record<string, string>): string => textOf(i18n, m, values);
+    const items: MenuItemDescriptor[] = [
         { id: 'reset-view', label: t(TEXT.resetView), icon: 'reset' },
         { id: 'remove-drawings', label: t(TEXT.removeDrawings), icon: 'eraser', disabled: counts.drawings === 0, separatorBefore: true },
         { id: 'remove-indicators', label: t(TEXT.removeIndicators), icon: 'indicators', disabled: counts.indicators === 0 },
-        settingsItem('body', t(TEXT.settings), 'gear'),
     ];
+    if (counts.style) {
+        items.push({
+            id: 'settings:Symbol',
+            label: t(TEXT.styleSettings, { style: counts.style.label }),
+            ...(counts.style.icon ? { icon: counts.style.icon } : {}),
+            separatorBefore: true,
+        });
+    }
+    items.push({
+        ...settingsItem('body', t(TEXT.settings), 'gear'),
+        separatorBefore: !counts.style,
+    });
+    return items;
 }
 
 /**
@@ -232,7 +248,8 @@ export function composeMenu(zone: Zone, builtin: readonly MenuItemDescriptor[], 
     let group = 0;
     for (const item of builtin) {
         if (item.separatorBefore) group += 1;
-        rows.push({ item, rank: ranks[item.id.startsWith('settings') ? 'settings' : item.id] ?? 0, group });
+        const rank = item.id === 'settings:Symbol' ? 990 : (ranks[item.id.startsWith('settings') ? 'settings' : item.id] ?? 0);
+        rows.push({ item, rank, group });
     }
     for (const { item, order } of contributed) rows.push({ item, rank: order ?? 0, group: -1 });
     rows.sort((a, b) => a.rank - b.rank);

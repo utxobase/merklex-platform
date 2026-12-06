@@ -401,7 +401,7 @@ export type NativeBackend = 'auto' | 'canvas2d' | 'webgl2';
  *  bars applied at the core's bar seam, so indicators compute on the same
  *  smoothed values the chart shows (raw data stays untouched underneath). */
 /** Built-in styles plus any id registered through the chart-type SDK (`registerChartType`). */
-export type PriceStyle = 'candles' | 'bars' | 'line' | 'linemarkers' | 'stepline' | 'area' | 'baseline' | 'columns' | 'heikinashi' | (string & {});
+export type PriceStyle = 'candles' | 'hollow' | 'bars' | 'line' | 'linemarkers' | 'stepline' | 'area' | 'baseline' | 'columns' | 'heikinashi' | (string & {});
 
 /** Display options passed to a renderer at construction. */
 export interface RendererDisplayOptions {

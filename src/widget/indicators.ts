@@ -19,6 +19,12 @@ export interface IndicatorManifestEntry {
     enabled?: boolean;
     /** Picker grouping (default 'Indicators'). */
     category?: string;
+    /** Community Pine Script catalog indicator (grouped into the dedicated Communities section). */
+    community?: boolean;
+    /** Community script creator handle. */
+    author?: string;
+    /** Short summary displayed in the inspector pane. */
+    description?: string;
 }
 
 export type IndicatorManifest = IndicatorManifestEntry[] | { indicators: IndicatorManifestEntry[] };
@@ -30,6 +36,9 @@ export interface ResolvedIndicator {
     language?: string;
     enabled: boolean;
     category?: string;
+    community?: boolean;
+    author?: string;
+    description?: string;
 }
 
 function entriesOf(manifest: IndicatorManifest): IndicatorManifestEntry[] {
@@ -83,7 +92,16 @@ export async function resolveIndicators(
                     script = await res.text();
                 }
                 if (script === undefined) throw new Error('entry has neither script nor url');
-                return { name: entry.name, script, language: entry.language, enabled: entry.enabled !== false, category: entry.category };
+                return {
+                    name: entry.name,
+                    script,
+                    language: entry.language,
+                    enabled: entry.enabled !== false,
+                    category: entry.category,
+                    ...(entry.community ? { community: true } : {}),
+                    ...(entry.author ? { author: entry.author } : {}),
+                    ...(entry.description ? { description: entry.description } : {}),
+                };
             } catch (err) {
                 console.warn(`[vela] indicator "${entry.name}" skipped:`, err);
                 return null;

@@ -13,6 +13,8 @@ import { describe, it, expect, beforeAll, afterEach } from 'vitest';
 
 import { VelaWorkspace } from '../src/workspace/VelaWorkspace';
 import { registerSidePanel, registerWidgetAction } from '../src/widget/contributions';
+import { registerPlaygroundLink } from '../src/widget/playground-link';
+import { COMMUNITY_INDICATORS } from '../src/core/engine/community-scripts';
 import { composeSidebar, type SidebarSource } from '../src/widget/sidebar-composition';
 
 beforeAll(() => {
@@ -96,7 +98,7 @@ describe('the sidebar option', () => {
         expect(bar.getAttribute('aria-label')).toBe('Sidebar');
         expect(root.hasAttribute('data-vela-sidebar')).toBe(true);
         expect(ws.context().sidebar.enabled).toBe(true);
-        expect(entries(root)).toEqual({ top: ['probe.watch'], bottom: ['objects', 'dataWindow'] });
+        expect(entries(root)).toEqual({ top: ['probe.watch'], bottom: ['objects', 'dataWindow', '|', 'deleteDrawings'] });
 
         button(root, 'probe.watch').click();
         expect(ws.context().panels.openId()).toBe('probe.watch');
@@ -128,7 +130,7 @@ describe('the sidebar option', () => {
             }),
         );
         const { ws, root } = mountWorkspace({ sidebar: true });
-        expect(entries(root).bottom).toEqual(['objects', 'dataWindow', '|', 'probe.alerts']);
+        expect(entries(root).bottom).toEqual(['objects', 'dataWindow', '|', 'probe.alerts', '|', 'deleteDrawings']);
         const ctx = ws.context();
 
         button(root, 'probe.alerts').click();
@@ -209,6 +211,93 @@ describe('the sidebar option', () => {
         const rows = [...document.querySelectorAll('.vela-md-row .vela-md-row-label')].map((e) => e.textContent ?? '');
         expect(rows).toContain('Price alerts');
         expect(rows).toContain('Object tree');
+        ws.destroy();
+    });
+
+    it('opens a delete drawings popover at the bottom of the right sidebar to delete individual or all drawings', () => {
+        const { ws, root } = mountWorkspace({ sidebar: true });
+        const delBtn = button(root, 'deleteDrawings');
+        expect(delBtn).not.toBeNull();
+        expect(delBtn.closest('[data-section="bottom"]')).not.toBeNull();
+
+        // Empty state first
+        delBtn.click();
+        const pop = root.querySelector<HTMLElement>('.vela-dd-pop')!;
+        expect(pop).not.toBeNull();
+        expect(pop.querySelector('.vela-dd-empty')!.textContent).toBe('No drawings on chart');
+        const clearDisabled = pop.querySelector<HTMLButtonElement>('.vela-dd-all')!;
+        expect(clearDisabled.disabled).toBe(true);
+        delBtn.click(); // close
+
+        // Add two drawings onto the active chart
+        const drawings = ws.active.chart.drawings;
+        const d1 = drawings.add('trendline', {
+            anchors: [
+                { time: Date.UTC(2024, 0, 2), price: 100 },
+                { time: Date.UTC(2024, 0, 4), price: 110 },
+            ],
+        })!;
+        const d2 = drawings.add('hline', {
+            anchors: [{ time: Date.UTC(2024, 0, 3), price: 105 }],
+            text: { value: 'Support', size: 'normal', hAlign: 'center', vAlign: 'top' },
+        })!;
+        expect(drawings.all()).toHaveLength(2);
+
+        // Open menu -> lists both drawings; delete one individually
+        delBtn.click();
+        const rows = [...root.querySelectorAll<HTMLButtonElement>('.vela-dd-row')];
+        expect(rows).toHaveLength(2);
+        const hlineRow = rows.find((r) => r.dataset.drawingId === d2.id)!;
+        expect(hlineRow.textContent).toContain('Support');
+        hlineRow.click();
+
+        expect(drawings.all().map((d) => d.id)).toEqual([d1.id]);
+        expect(root.querySelectorAll('.vela-dd-row')).toHaveLength(1);
+
+        // Add another drawing, then delete all via the footer action
+        drawings.add('vline', { anchors: [{ time: Date.UTC(2024, 0, 5), price: 100 }] });
+        expect(root.querySelectorAll('.vela-dd-row')).toHaveLength(2);
+
+        const clearAll = root.querySelector<HTMLButtonElement>('.vela-dd-all')!;
+        expect(clearAll.disabled).toBe(false);
+        expect(clearAll.textContent).toContain('2');
+        clearAll.click();
+
+        expect(drawings.all()).toHaveLength(0);
+        expect(root.querySelector('.vela-dd-pop')).toBeNull();
+        ws.destroy();
+    });
+
+    it('adds a right-toolbar Merklex Playground button and groups community scripts in Communities', async () => {
+        const visits: string[] = [];
+        disposers.push(registerPlaygroundLink({ onNavigate: (url) => visits.push(url) }));
+        const { ws, root } = mountWorkspace({
+            sidebar: true,
+            indicators: [...COMMUNITY_INDICATORS],
+        });
+        await new Promise((r) => setTimeout(r, 25));
+
+        const pgBtn = button(root, 'playground');
+        expect(pgBtn).not.toBeNull();
+        expect(pgBtn.getAttribute('aria-label')).toBe('Merklex Playground');
+        pgBtn.click();
+        expect(visits).toEqual(['./index.html']);
+
+        // Open Indicators picker via topbar -> Communities section & tab list imported community scripts separately.
+        root.querySelector<HTMLButtonElement>('.vela-widget-indicators')!.click();
+        await new Promise((r) => setTimeout(r, 20));
+        expect([...root.querySelectorAll<HTMLElement>('.vela-ip-group')].map((g) => g.textContent)).toContain('Communities');
+        const communitiesTab = [...root.querySelectorAll<HTMLButtonElement>('.vela-ip-tabs [data-slot="tabs-trigger"]')].find(
+            (b) => b.textContent === 'Communities',
+        )!;
+        expect(communitiesTab).not.toBeUndefined();
+        communitiesTab.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        communitiesTab.click();
+        await new Promise((r) => setTimeout(r, 20));
+        expect(root.querySelectorAll('.vela-ip-row[data-library]').length).toBe(COMMUNITY_INDICATORS.length);
+        // None of the community scripts auto-add on boot.
+        expect(ws.active.chart.indicators().filter((h) => h.nativeType === undefined)).toHaveLength(0);
+
         ws.destroy();
     });
 });

@@ -92,4 +92,10 @@ describe('the built-in mark is Merklex\'s', () => {
         expect(yRange(VELA_MARK_SVG)).toEqual(['0', '24']);
         expect(yRange(VELA_LETTERS_SVG)).toEqual(yRange(VELA_MARK_SVG));
     });
+
+    it('renders the crowned orbital bunny emblem alongside the Merklex wordmark', () => {
+        expect(VELA_MARK_SVG).toContain('fill-rule="evenodd"');
+        expect(VELA_MARK_SVG).toContain('#ef1823');
+        expect(VELA_LETTERS_SVG).toContain('>Merklex<');
+    });
 });

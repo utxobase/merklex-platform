@@ -10,6 +10,8 @@ import {
     registerNewsPanel,
     registerPineEditorPanel,
     registerWatchlistPanel,
+    registerGeminiPanel,
+    registerPlaygroundLink,
 } from '@luxalgo/vela/widget';
 import { VelaWorkspace, type VelaWorkspaceOptions } from '@luxalgo/vela/workspace';
 import { createCloudSyncCoordinator } from './cloud-storage';
@@ -24,10 +26,16 @@ function ensurePanelsRegistered(): void {
     panelsRegistered = true;
     registerWatchlistPanel();
     registerPineEditorPanel();
+    const geminiKey = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_GEMINI_API_KEY;
     registerNewsPanel();
-    registerEventsPanel();
+    registerEventsPanel({ geminiApiKey: geminiKey });
     registerHyperliquidPanel();
     registerCoinglassPanel();
+    registerGeminiPanel({
+        apiKey: geminiKey,
+        claudeApiKey: (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_CLAUDE_API_KEY,
+    });
+    registerPlaygroundLink();
 }
 
 export interface BootSurfaceOptions {

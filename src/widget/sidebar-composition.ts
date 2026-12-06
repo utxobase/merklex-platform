@@ -22,12 +22,19 @@ export const SIDEBAR_SEPARATOR = '|';
 
 /** Default upper section: every side panel the host did not place, in dock order. */
 export const SIDEBAR_DEFAULT_TOP: readonly string[] = [SIDEBAR_PANELS_SLOT];
-/** Default lower section: the shell's inspection panels, then the sidebar actions. */
-export const SIDEBAR_DEFAULT_BOTTOM: readonly string[] = ['objects', 'dataWindow', SIDEBAR_SEPARATOR, SIDEBAR_ACTIONS_SLOT];
+/** Default lower section: the shell's inspection panels, sidebar actions, and drawing cleanup. */
+export const SIDEBAR_DEFAULT_BOTTOM: readonly string[] = [
+    'objects',
+    'dataWindow',
+    SIDEBAR_SEPARATOR,
+    SIDEBAR_ACTIONS_SLOT,
+    SIDEBAR_SEPARATOR,
+    'deleteDrawings',
+];
 
 export interface SidebarSource {
     id: string;
-    kind: 'panel' | 'action';
+    kind: 'panel' | 'action' | 'builtin';
     order: number;
 }
 

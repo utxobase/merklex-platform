@@ -22,8 +22,88 @@ import { resolveTopbarComposition, topbarHas, TOPBAR_BUILTIN_IDS, type ResolvedT
 import { BUILTIN_PRICE_STYLES, priceStyleIds } from '../renderers/native/core/chartConfig';
 import { favoriteTimeframeChips, parseTimeframe, timeframeLabel } from './timeframe';
 import { parseSymbol } from '../data/ProviderRegistry';
+import { attachToolbarDrag } from '../ui/dragReorder';
 import { css } from '@luxalgo/vela-ui/css';
 import { t } from '@luxalgo/vela-ui/t';
+
+const TOPBAR_ORDER_STORAGE = 'vela-topbar-order-v1';
+
+interface SavedTopbarOrder {
+    left: string[];
+    right: string[];
+}
+
+function readTopbarOrder(): SavedTopbarOrder | null {
+    try {
+        if (typeof localStorage === 'undefined' || typeof localStorage.getItem !== 'function') return null;
+        const raw = localStorage.getItem(TOPBAR_ORDER_STORAGE);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as Partial<SavedTopbarOrder>;
+        if (!Array.isArray(parsed.left) || !Array.isArray(parsed.right)) return null;
+        return {
+            left: parsed.left.filter((id): id is string => typeof id === 'string'),
+            right: parsed.right.filter((id): id is string => typeof id === 'string'),
+        };
+    } catch {
+        return null;
+    }
+}
+
+function writeTopbarOrder(order: SavedTopbarOrder): void {
+    try {
+        if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+            localStorage.setItem(TOPBAR_ORDER_STORAGE, JSON.stringify(order));
+        }
+    } catch {
+        /* best-effort persistence */
+    }
+}
+
+function mergeTopbarOrder(base: ResolvedTopbarComposition, saved: SavedTopbarOrder | null): ResolvedTopbarComposition {
+    if (!saved) return base;
+    const baseLeft = [...base.left];
+    const baseRight = [...base.right];
+    const validNamed = new Set([...baseLeft, ...baseRight].filter((id) => id !== 'actions'));
+    const used = new Set<string>();
+
+    // Pin 'timeframes' at its resolved left slot index so user reordering never moves it.
+    const tfIdx = baseLeft.indexOf('timeframes');
+    const takeSide = (savedIds: readonly string[], allowActions: boolean): string[] => {
+        const out: string[] = [];
+        for (const id of savedIds) {
+            if (id === 'timeframes') continue;
+            if (id === 'actions') {
+                if (allowActions && !out.includes('actions')) out.push('actions');
+                continue;
+            }
+            if (!validNamed.has(id) || used.has(id)) continue;
+            used.add(id);
+            out.push(id);
+        }
+        return out;
+    };
+
+    const left = takeSide(saved.left, baseLeft.includes('actions'));
+    const right = takeSide(saved.right, baseRight.includes('actions'));
+    for (const id of baseLeft) {
+        if (id !== 'timeframes' && id !== 'actions' && !used.has(id)) {
+            used.add(id);
+            left.push(id);
+        }
+    }
+    if (baseLeft.includes('actions') && !left.includes('actions')) left.push('actions');
+    for (const id of baseRight) {
+        if (id !== 'timeframes' && id !== 'actions' && !used.has(id)) {
+            used.add(id);
+            right.push(id);
+        }
+    }
+    if (baseRight.includes('actions') && !right.includes('actions')) right.push('actions');
+    if (tfIdx >= 0) {
+        left.splice(Math.min(tfIdx, left.length), 0, 'timeframes');
+    }
+    return { left, right };
+}
 
 // The component owns its stylesheet (id-guarded, injected at construction) so EVERY
 // host that mounts a Topbar — the widget, a multi-chart workspace — gets the same look.
@@ -195,6 +275,8 @@ const CSS = css`@layer vela.chrome {
 .vela-widget-tool:active:not(:disabled) { transform: scale(0.93); }
 .vela-widget-tool:disabled { opacity: 0.35; cursor: default; }
 .vela-widget-tool[data-active='1'] { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-widget-undoredo { display: inline-flex; align-items: center; gap: ${t.space[1]}; }
+.vela-widget-topbar [data-topbar-id][data-dragging='1'] { cursor: grabbing; background: ${t.surface.elev}; border-radius: ${t.radius.md}; box-shadow: ${t.shadow.dialog}; transition: none; }
 .vela-widget-save-group { display: inline-flex; align-items: center; gap: 1px; }
 .vela-widget-save-caret {
     all: unset;
@@ -425,6 +507,8 @@ export interface TopbarOptions {
     onPriceStyle: (style: string) => void;
     /** Called when a chart-style star is toggled. */
     onPriceStyleFavorite?: (style: string, on: boolean) => void;
+    /** Right-clicking a chart style button/chip opens that style's customizable settings popup. */
+    onStyleSettings?: (style: string) => void;
     /** Optional workspace LAYOUT dropdown (rendered after the style dropdown when
      *  given) — the grid-canvas picker composing uniform grids, with the workspace
      *  SYNC switches beside it. Everything is read live, so plugin-registered
@@ -522,6 +606,7 @@ const TEXT = {
     customTimeframe: msg('widget.topbar.customTimeframe', 'Custom…'),
     currentLayout: msg('widget.topbar.currentLayout', 'Layout — {layout}'),
     currentStyle: msg('widget.topbar.currentStyle', 'Chart style — {style}'),
+    styleSettings: msg('widget.topbar.styleSettings', '{style} settings…'),
     removeStyleFromToolbar: msg('widget.topbar.removeStyleFromToolbar', 'Remove from top toolbar'),
 };
 
@@ -573,6 +658,10 @@ export class Topbar {
     private alertsBadge!: HTMLElement;
     /** The resolved composition (defaults applied) — what renders, where, in order. */
     private readonly comp: ResolvedTopbarComposition;
+    private readonly baseTfIndex: number;
+    private readonly rightContainer: HTMLElement;
+    private readonly disposeDrag: () => void;
+    private renderBarSideEls: (side: 'left' | 'right', id: string) => HTMLElement[] = () => [];
     /** Each rendered built-in item's elements (its trailing hairline included), for runtime hiding. */
     private readonly itemEls = new Map<string, HTMLElement[]>();
     /** Pinned contributed-action slots, by action id (composition entries that name one,
@@ -622,7 +711,9 @@ export class Topbar {
         this.priceStyle = opts.priceStyle;
         this.themeId = opts.theme ?? 'dark';
         this.styleFavs = [...(opts.priceStyleFavorites ?? [])];
-        this.comp = resolveTopbarComposition(opts.composition);
+        const baseComp = resolveTopbarComposition(opts.composition);
+        this.baseTfIndex = baseComp.left.indexOf('timeframes');
+        this.comp = mergeTopbarOrder(baseComp, readTopbarOrder());
         const vis = (id: string): boolean => topbarHas(this.comp, id);
         const doc = host.ownerDocument;
         registerLoginIcons();
@@ -652,6 +743,13 @@ export class Topbar {
         this.styleChipsHost.className = 'vela-widget-style-chips';
         this.styleButton = doc.createElement('button');
         this.styleButton.className = 'vela-widget-style';
+        if (opts.onStyleSettings) {
+            this.styleButton.addEventListener('contextmenu', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                this.opts.onStyleSettings?.(this.priceStyle);
+            });
+        }
         const styleGroup = doc.createElement('span');
         styleGroup.className = 'vela-widget-style-group';
         styleGroup.append(this.styleChipsHost, this.styleButton);
@@ -695,9 +793,13 @@ export class Topbar {
         // (setHistoryState, setAlertCount) stay safe no-ops, and no tooltip machine
         // ever binds to chrome the composition removed.
         // Undo/redo sit beside Indicators (same icon-tool chrome as the right cluster).
+        let undoRedoGroup: HTMLElement | null = null;
         if (vis('undo-redo')) {
             this.undoBtn = tool('vela-widget-undo', 'undo', TEXT.undo, opts.onUndoClick);
             this.redoBtn = tool('vela-widget-redo', 'redo', TEXT.redo, opts.onRedoClick);
+            undoRedoGroup = doc.createElement('span');
+            undoRedoGroup.className = 'vela-widget-undoredo';
+            undoRedoGroup.append(this.undoBtn, this.redoBtn);
         } else {
             this.undoBtn = doc.createElement('button');
             this.redoBtn = doc.createElement('button');
@@ -825,62 +927,145 @@ export class Topbar {
             }
             return pinSlot(id, left);
         };
+        const tagMovable = (el: HTMLElement, id: string, side: 'left' | 'right', fixed = false): void => {
+            if (fixed) {
+                el.dataset.topbarFixed = '1';
+                return;
+            }
+            el.dataset.topbarId = id === 'actions' ? `actions:${side}` : id;
+            el.dataset.topbarSide = side;
+        };
         const elementsFor = (id: string, left: boolean): HTMLElement[] => {
+            const side: 'left' | 'right' = left ? 'left' : 'right';
+            let els: HTMLElement[];
             switch (id) {
                 case 'symbol':
-                    return [this.symbolEl];
+                    els = [this.symbolEl];
+                    break;
                 case 'timeframes':
-                    return [tfGroup];
+                    els = [tfGroup];
+                    break;
                 case 'style':
-                    return [styleGroup];
+                    els = [styleGroup];
+                    break;
                 case 'layout':
-                    return this.layoutButton ? [this.layoutButton] : [];
+                    els = this.layoutButton ? [this.layoutButton] : [];
+                    break;
                 case 'indicators':
-                    return overridden(id, left) ?? (indicatorsBtn ? [indicatorsBtn] : []);
+                    els = overridden(id, left) ?? (indicatorsBtn ? [indicatorsBtn] : []);
+                    break;
                 case 'replay':
-                    return this.replayBtn ? [this.replayBtn] : [];
+                    els = this.replayBtn ? [this.replayBtn] : [];
+                    break;
                 case 'actions':
-                    return left ? [this.leftActionsHost, this.leftActionsSep] : [this.actionsHost];
+                    els = left ? [this.leftActionsHost, this.leftActionsSep] : [this.actionsHost];
+                    break;
                 case 'undo-redo':
-                    return [this.undoBtn, this.redoBtn];
+                    els = undoRedoGroup ? [undoRedoGroup] : [];
+                    break;
                 case 'login':
-                    return [this.loginBtn];
+                    els = [this.loginBtn];
+                    break;
                 case 'alerts':
-                    return [this.alertsBtn];
+                    els = [this.alertsBtn];
+                    break;
                 case 'save':
-                    return saveGroup ? [saveGroup] : [];
+                    els = saveGroup ? [saveGroup] : [];
+                    break;
                 case 'theme':
-                    return themeBtn ? [themeBtn] : [];
+                    els = themeBtn ? [themeBtn] : [];
+                    break;
                 case 'panels':
-                    return [this.panelsHost];
+                    els = [this.panelsHost];
+                    break;
                 case 'export':
-                    return exportBtn ? [exportBtn] : [];
+                    els = exportBtn ? [exportBtn] : [];
+                    break;
                 case 'screenshot':
-                    return overridden(id, left) ?? (screenshotBtn ? [screenshotBtn] : []);
+                    els = overridden(id, left) ?? (screenshotBtn ? [screenshotBtn] : []);
+                    break;
                 case 'fullscreen':
-                    return fullscreenBtn ? [fullscreenBtn] : [];
+                    els = fullscreenBtn ? [fullscreenBtn] : [];
+                    break;
                 default:
-                    return pinSlot(id, left);
+                    els = pinSlot(id, left);
+                    break;
             }
+            if (els[0]) tagMovable(els[0], id, side, id === 'timeframes');
+            return els;
         };
-        const builtin = new Set<string>(TOPBAR_BUILTIN_IDS);
-        const sideEls = (list: readonly string[], left: boolean): HTMLElement[] => {
-            const out: HTMLElement[] = [];
-            for (const [i, id] of list.entries()) {
-                const els = elementsFor(id, left);
-                if (els.length === 0) continue;
-                const item = [...els];
-                if (primaries.has(id) && i < list.length - 1) item.push(sep());
-                out.push(...item);
-                if (builtin.has(id) && id !== 'actions') this.itemEls.set(id, item);
+        const sideItems = new Map<string, HTMLElement[]>();
+        for (const id of this.comp.left) sideItems.set(`left:${id}`, elementsFor(id, true));
+        for (const id of this.comp.right) sideItems.set(`right:${id}`, elementsFor(id, false));
+        this.renderBarSideEls = (side, id) => {
+            const existing = sideItems.get(`${side}:${id}`);
+            if (existing) {
+                if (existing[0]) tagMovable(existing[0], id, side, id === 'timeframes');
+                return existing;
             }
-            return out;
+            const opposite = sideItems.get(`${side === 'left' ? 'right' : 'left'}:${id}`);
+            if (opposite) {
+                sideItems.delete(`${side === 'left' ? 'right' : 'left'}:${id}`);
+                if (opposite[0]) tagMovable(opposite[0], id, side, id === 'timeframes');
+                const pin = this.pinned.get(id);
+                if (pin) pin.left = side === 'left';
+                sideItems.set(`${side}:${id}`, opposite);
+                return opposite;
+            }
+            return [];
         };
-        const right = doc.createElement('span');
-        right.className = 'vela-topbar-right';
-        right.append(...sideEls(this.comp.right, false));
-        this.el.append(...sideEls(this.comp.left, true), right);
+
+        this.rightContainer = doc.createElement('span');
+        this.rightContainer.className = 'vela-topbar-right';
+        this.layoutBar();
         host.appendChild(this.el);
+
+        this.disposeDrag = attachToolbarDrag(this.el, {
+            axis: 'x',
+            items: () => {
+                const collect = (container: HTMLElement, section: 'left' | 'right') =>
+                    [...container.children]
+                        .filter(
+                            (child): child is HTMLElement =>
+                                child instanceof HTMLElement &&
+                                typeof child.dataset.topbarId === 'string' &&
+                                child.dataset.topbarFixed === undefined &&
+                                child.dataset.topbarHidden === undefined &&
+                                !child.hidden &&
+                                !(child.dataset.topbarId.startsWith('actions:') && child.childElementCount === 0),
+                        )
+                        .map((el) => ({ id: el.dataset.topbarId!, el, section }));
+                return [...collect(this.el, 'left'), ...collect(this.rightContainer, 'right')];
+            },
+            resolveSection: (clientX, _y, current) => {
+                const rightRect = this.rightContainer.getBoundingClientRect();
+                if (rightRect.width > 0 && clientX >= rightRect.left - 12) return 'right';
+                const leftEls = [...this.el.children].filter(
+                    (el): el is HTMLElement => el !== this.rightContainer && el instanceof HTMLElement,
+                );
+                const leftLast = leftEls[leftEls.length - 1];
+                const leftEnd = leftLast ? leftLast.getBoundingClientRect().right : 0;
+                if (leftEnd > 0 && clientX <= leftEnd + 12) return 'left';
+                return current;
+            },
+            onStart: () => {
+                this.tfMenu.api.setOpen(false);
+                this.styleMenu.api.setOpen(false);
+                this.styleChipMenu?.api.setOpen(false);
+                this.exportMenu?.api.setOpen(false);
+                this.themeMenu?.api.setOpen(false);
+                this.layoutPicker?.close();
+                this.closeSaveLayoutsPopover();
+            },
+            onReorder: ({ movedId, fromSection, toSection, toSectionIdx }) => {
+                this.reorderTool(
+                    movedId,
+                    fromSection === 'right' ? 'right' : 'left',
+                    toSection === 'right' ? 'right' : 'left',
+                    toSectionIdx,
+                );
+            },
+        });
         this.renderTfChips();
         this.renderStyleChips();
         // Snap after layout; RO catches later reflows (symbol / timeframe length).
@@ -932,6 +1117,98 @@ export class Topbar {
             onFavorite: (id, on) => opts.onPriceStyleFavorite?.(id, on),
             iconBadges: true,
         });
+        if (opts.onStyleSettings) {
+            const contentId = this.styleMenu.api.getContentProps().id;
+            const listEl = contentId
+                ? (doc.getElementById(contentId) ??
+                   [...host.querySelectorAll<HTMLElement>('[data-slot~="dropdown-menu-content"]')].find((el) => el.id === contentId))
+                : null;
+            listEl?.addEventListener('contextmenu', (e) => {
+                const row = (e.target as Element | null)?.closest<HTMLElement>('[data-slot~="dropdown-menu-item"][data-value]');
+                const id = row?.dataset.value;
+                if (!id || row.dataset.disabled !== undefined) return;
+                e.preventDefault();
+                e.stopPropagation();
+                this.styleMenu.api.setOpen(false);
+                opts.onStyleSettings?.(id);
+            });
+        }
+    }
+
+    private layoutBar(): void {
+        const doc = this.el.ownerDocument;
+        const primaries = new Set(['symbol', 'timeframes', 'style', 'layout', 'indicators', 'replay']);
+        const builtin = new Set<string>(TOPBAR_BUILTIN_IDS);
+        this.itemEls.clear();
+
+        const buildSide = (list: readonly string[], side: 'left' | 'right'): HTMLElement[] => {
+            const out: HTMLElement[] = [];
+            for (const [i, id] of list.entries()) {
+                const els = this.renderBarSideEls(side, id);
+                if (els.length === 0) continue;
+                const item = [...els];
+                if (primaries.has(id) && i < list.length - 1) {
+                    const sep = doc.createElement('span');
+                    sep.className = 'vela-sep';
+                    item.push(sep);
+                }
+                out.push(...item);
+                if (builtin.has(id) && id !== 'actions') this.itemEls.set(id, item);
+            }
+            return out;
+        };
+
+        this.rightContainer.replaceChildren(...buildSide(this.comp.right, 'right'));
+        this.el.replaceChildren(...buildSide(this.comp.left, 'left'), this.rightContainer);
+    }
+
+    private reorderTool(rawMovedId: string, fromSection: 'left' | 'right', toSection: 'left' | 'right', toSectionIdx: number): void {
+        const movedId = rawMovedId.startsWith('actions:') ? 'actions' : rawMovedId;
+        if (movedId === 'timeframes') return;
+        // Keep side-specific `actions` flow slots within their own side.
+        const destSection = movedId === 'actions' ? fromSection : toSection;
+
+        const visibleIds = (container: HTMLElement): string[] =>
+            [...container.children]
+                .filter(
+                    (el): el is HTMLElement =>
+                        el instanceof HTMLElement &&
+                        typeof el.dataset.topbarId === 'string' &&
+                        el.dataset.topbarFixed === undefined &&
+                        el.dataset.topbarHidden === undefined &&
+                        !el.hidden &&
+                        !(el.dataset.topbarId.startsWith('actions:') && el.childElementCount === 0),
+                )
+                .map((el) => (el.dataset.topbarId!.startsWith('actions:') ? 'actions' : el.dataset.topbarId!));
+
+        const visSrc = visibleIds(fromSection === 'left' ? this.el : this.rightContainer);
+        const visDst = fromSection === destSection ? visSrc : visibleIds(destSection === 'left' ? this.el : this.rightContainer);
+        const targetAnchorId =
+            destSection === fromSection
+                ? visDst.filter((id) => id !== movedId)[toSectionIdx]
+                : visDst[toSectionIdx];
+
+        const removeId = (list: string[], id: string): void => {
+            const idx = list.indexOf(id);
+            if (idx >= 0) list.splice(idx, 1);
+        };
+        const left = this.comp.left.filter((id) => id !== 'timeframes');
+        const right = [...this.comp.right];
+        removeId(fromSection === 'left' ? left : right, movedId);
+
+        const dstList = destSection === 'left' ? left : right;
+        const anchorPos = targetAnchorId !== undefined ? dstList.indexOf(targetAnchorId) : -1;
+        if (anchorPos >= 0) dstList.splice(anchorPos, 0, movedId);
+        else dstList.push(movedId);
+
+        if (this.baseTfIndex >= 0) {
+            left.splice(Math.min(this.baseTfIndex, left.length), 0, 'timeframes');
+        }
+        this.comp.left = left;
+        this.comp.right = right;
+        writeTopbarOrder({ left, right });
+        this.layoutBar();
+        this.onHairlineSync();
     }
 
     setSymbol(symbol: string): void {
@@ -1043,11 +1320,11 @@ export class Topbar {
             if (!isCurrent) {
                 b.addEventListener('click', () => this.opts.onPriceStyle(id));
             }
-            if (isFav && stars) {
+            if ((isFav && stars) || this.opts.onStyleSettings) {
                 b.addEventListener('contextmenu', (e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    this.openStyleChipContextMenu(id, e.clientX, e.clientY);
+                    this.openStyleChipContextMenu(id, e.clientX, e.clientY, isFav && stars);
                 });
             }
             this.styleChipsHost.appendChild(b);
@@ -1057,13 +1334,26 @@ export class Topbar {
         this.onHairlineSync();
     }
 
-    private openStyleChipContextMenu(styleId: string, x: number, y: number): void {
+    private openStyleChipContextMenu(styleId: string, x: number, y: number, removable: boolean): void {
+        const items: MenuItemDescriptor[] = [];
+        if (this.opts.onStyleSettings) {
+            items.push({
+                id: 'settings',
+                label: this.t(TEXT.styleSettings, { style: priceStyleLabel(styleId, this.i18n) }),
+                icon: 'gear',
+            });
+        }
+        if (removable) {
+            items.push({ id: 'remove', label: this.t(TEXT.removeStyleFromToolbar), icon: 'close', separatorBefore: items.length > 0 });
+        }
+        if (items.length === 0) return;
         this.styleChipMenu?.destroy();
         this.styleChipMenu = new DropdownMenu({
             host: this.host,
-            items: [{ id: 'remove', label: this.t(TEXT.removeStyleFromToolbar), icon: 'close' }],
+            items,
             onSelect: (actionId) => {
-                if (actionId === 'remove') this.opts.onPriceStyleFavorite?.(styleId, false);
+                if (actionId === 'settings') this.opts.onStyleSettings?.(styleId);
+                else if (actionId === 'remove') this.opts.onPriceStyleFavorite?.(styleId, false);
             },
         });
         this.styleChipMenu.openAt(x, y);
@@ -1477,6 +1767,7 @@ export class Topbar {
     }
 
     destroy(): void {
+        this.disposeDrag();
         this.closeSaveLayoutsPopover();
         this.hairlineRo?.disconnect();
         const win = this.el.ownerDocument.defaultView;

@@ -536,6 +536,15 @@ export function priceElementColor(scene: SceneGraph, coords: CoordinateSystem, t
             const baseline = scene.baselineValue ?? scene.bars[i0]?.close ?? 0;
             return last.close >= baseline ? (st.baseline.topLineColor ?? theme.upColor) : (st.baseline.bottomLineColor ?? theme.downColor);
         }
+        case 'hollow': {
+            const prev = scene.bars.length >= 2 ? scene.bars[scene.bars.length - 2] : undefined;
+            const up = st.hollow.colorByPrevClose && prev ? last.close >= prev.close : last.close >= last.open;
+            const body = up ? (st.hollow.upColor ?? theme.upColor) : (st.hollow.downColor ?? theme.downColor);
+            if (!st.hollow.bodyVisible && st.hollow.borderVisible) {
+                return (up ? st.hollow.borderUpColor : st.hollow.borderDownColor) ?? body;
+            }
+            return body;
+        }
         default: {
             // 'candles', 'heikinashi', and candle-based plugin styles.
             const paint = effectiveCandlePaint(st.candle, scene.candleOverride, theme.upColor, theme.downColor);

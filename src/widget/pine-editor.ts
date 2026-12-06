@@ -959,6 +959,36 @@ export class PineEditor {
         this.setStatus('success', `Loaded "${name}"`);
     }
 
+    /** Return current script name, source, and status text in the editor. */
+    getState(): { name: string; source: string; status: string } {
+        return {
+            name: this.nameInput.value.trim() || 'My Indicator',
+            source: this.textarea.value,
+            status: this.statusEl.textContent ?? '',
+        };
+    }
+
+    /** Replace/type Pine Script directly into the editor while preserving chart binding when applicable. */
+    setCode(
+        source: string,
+        opts: { name?: string; runOnChart?: boolean; focus?: boolean; statusLabel?: string } = {},
+    ): void {
+        this.closeSaveAs();
+        this.textarea.value = source;
+        if (opts.name) {
+            this.nameInput.value = opts.name;
+            this.nameManuallyEdited = true;
+        } else if (!this.activeSavedId && !this.nameManuallyEdited) {
+            const extracted = extractPineTitle(source);
+            if (extracted) this.nameInput.value = extracted;
+        }
+        this.syncEditor();
+        const activeName = this.nameInput.value.trim() || 'My Indicator';
+        this.setStatus('success', opts.statusLabel ?? `Updated "${activeName}"`);
+        if (opts.focus) this.textarea.focus();
+        if (opts.runOnChart) this.addToChart();
+    }
+
     private syncEditor(): void {
         this.updateGutter();
         this.highlightEl.innerHTML = highlightCode(this.textarea.value);

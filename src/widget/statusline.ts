@@ -245,6 +245,7 @@ export function statuslineInkOf(renderer: RendererReads, priceStyle: string): [s
     const cfg = renderer.getConfig() as
         | {
               candles?: { upColor?: unknown; downColor?: unknown };
+              hollow?: { upColor?: unknown; downColor?: unknown; colorByPrevClose?: unknown };
               bars?: { upColor?: unknown; downColor?: unknown };
               line?: { color?: unknown };
               area?: { lineColor?: unknown };
@@ -285,6 +286,16 @@ export function statuslineInkOf(renderer: RendererReads, priceStyle: string): [s
             // Text in the columns' translucent wash would read faint: the readout wears it opaque.
             const solid = (v: unknown): string | null => (typeof v === 'string' ? withAlpha(v, 1) : null);
             return [solid(cfg?.columns?.upColor), solid(cfg?.columns?.downColor), isUp, 'value'];
+        }
+        case 'hollow': {
+            const byPrev = cfg?.hollow?.colorByPrevClose !== false;
+            const isUp = byPrev
+                ? (bar: { open: number; close: number }): boolean => {
+                      const prev = renderer.get('previousClose');
+                      return typeof prev === 'number' && Number.isFinite(prev) ? bar.close >= prev : bar.close >= bar.open;
+                  }
+                : null;
+            return [c(cfg?.hollow?.upColor), c(cfg?.hollow?.downColor), isUp, 'ohlc'];
         }
         default:
             return [c(cfg?.candles?.upColor), c(cfg?.candles?.downColor), null, 'ohlc'];

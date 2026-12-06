@@ -184,16 +184,28 @@ describe('DrawingController (enabled)', () => {
         expect(seen).toContainEqual(['drawing:settings', 'x']);
     });
 
-    it('brush stays armed after a stroke (not one-shot)', () => {
+    it('brush disarms back to cursor after a stroke unless stay-in-drawing-mode is on', () => {
         const { port, ctrl } = setup();
         ctrl.setTool('freehand');
         port.fire({ kind: 'tool-finished', type: 'freehand' });
-        expect(ctrl.getTool()).toBe('freehand'); // keeps drawing without re-picking the tool
+        expect(ctrl.getTool()).toBeNull();
+        expect(port.activeTool).toBeNull();
+
+        ctrl.setStayMode(true);
+        ctrl.setTool('freehand');
+        port.fire({ kind: 'tool-finished', type: 'freehand' });
+        expect(ctrl.getTool()).toBe('freehand');
         expect(port.activeTool).toBe('freehand');
     });
 
-    it('highlighter stays armed after a stroke (same as brush)', () => {
+    it('highlighter disarms back to cursor after a stroke unless stay-in-drawing-mode is on', () => {
         const { port, ctrl } = setup();
+        ctrl.setTool('highlighter');
+        port.fire({ kind: 'tool-finished', type: 'highlighter' });
+        expect(ctrl.getTool()).toBeNull();
+        expect(port.activeTool).toBeNull();
+
+        ctrl.setStayMode(true);
         ctrl.setTool('highlighter');
         port.fire({ kind: 'tool-finished', type: 'highlighter' });
         expect(ctrl.getTool()).toBe('highlighter');

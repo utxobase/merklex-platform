@@ -45,8 +45,43 @@ export interface PineChartIndicatorPayload {
     language?: string;
 }
 
+export interface PineEditorBridgeSnapshot {
+    name: string;
+    source: string;
+    status: string;
+}
+
 const mountedPanelEditors = new WeakMap<HTMLElement, PineEditor>();
 const pendingPanelIndicators = new WeakMap<HTMLElement, PineChartIndicatorPayload>();
+
+/** Read the current Pine Script name, source, and status from the shell's Pine Editor panel. */
+export function readPineEditor(host: HTMLElement): PineEditorBridgeSnapshot | null {
+    const editor = mountedPanelEditors.get(host);
+    if (editor) return editor.getState();
+    const pending = pendingPanelIndicators.get(host);
+    if (pending) return { name: pending.title, source: pending.source, status: 'Pending' };
+    return null;
+}
+
+/** Write/type Pine Script directly into the shell's Pine Editor panel and optionally run it on chart. */
+export function writePineEditor(
+    host: HTMLElement,
+    source: string,
+    opts: { name?: string; runOnChart?: boolean; focus?: boolean; statusLabel?: string } = {},
+): boolean {
+    const editor = mountedPanelEditors.get(host);
+    if (editor) {
+        editor.setCode(source, opts);
+        return true;
+    }
+    pendingPanelIndicators.set(host, {
+        id: 'gemini-draft',
+        title: opts.name || 'Gemini Pine Script',
+        source,
+        language: 'pine',
+    });
+    return true;
+}
 
 /** Open a chart's Pine script inside the mounted right-sidebar Pine Editor panel (or queue until mounted). */
 export function openIndicatorInPinePanel(host: HTMLElement, indicator: PineChartIndicatorPayload): boolean {

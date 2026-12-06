@@ -4,7 +4,13 @@ export type { VelaShellOptions } from './shell-options';
 export { Topbar, priceStyleLabel, type TopbarOptions } from './topbar';
 export { BarReplayBar, type BarReplayBarDeps } from './bar-replay';
 export { PineEditor, type PineEditorOptions, type PineEditorDeps } from './pine-editor';
-export { registerPineEditorPanel, PINE_EDITOR_PANEL_TITLE } from './pine-editor-panel';
+export {
+    registerPineEditorPanel,
+    readPineEditor,
+    writePineEditor,
+    PINE_EDITOR_PANEL_TITLE,
+    type PineEditorBridgeSnapshot,
+} from './pine-editor-panel';
 export { registerWatchlistPanel, WATCHLIST_TITLE } from './watchlist';
 export { registerNewsPanel, NEWS_TITLE, type NewsCategory, type NewsItem, type NewsPanelOptions } from './news';
 export { registerEventsPanel, EVENTS_TITLE, type EconomicEvent, type EventsCategory, type EventsPanelOptions, type EventsScope } from './events';
@@ -29,6 +35,27 @@ export {
     type BtcKlinePoint,
     type CoinglassPanelOptions,
 } from './coinglass';
+export {
+    registerGeminiPanel,
+    GEMINI_TITLE,
+    GEMINI_MODELS,
+    CLAUDE_MODELS,
+    AI_MODELS,
+    providerForModel,
+    defaultGenerateGeminiContent,
+    defaultGenerateClaudeContent,
+    defaultGenerateContent,
+    type AiProvider,
+    type AiChatSession,
+    type GeminiPanelOptions,
+    type GeminiMessage,
+    type GeminiRequestParams,
+} from './gemini';
+export {
+    registerPlaygroundLink,
+    PLAYGROUND_ACTION_ID,
+    type PlaygroundLinkOptions,
+} from './playground-link';
 export { listMyScripts, saveMyScript, deleteMyScript, hydrateMyScripts, onMyScriptsChange, type SavedScript, type SavedScriptLanguage } from './my-scripts';
 export {
     listSavedLayouts,

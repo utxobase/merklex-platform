@@ -108,6 +108,7 @@ export const STYLE_SYNC_CONFIG_KEYS = [
     'crosshair',
     'animations',
     'candles',
+    'hollow',
     'bars',
     'line',
     'area',

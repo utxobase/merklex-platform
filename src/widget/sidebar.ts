@@ -11,7 +11,8 @@ import { textOf } from '../core/i18n/text';
 import type { MessageLike, Translator } from '../core/i18n/types';
 import type { PanelChrome } from './panel-dock';
 import { widgetActions, type SidebarControl, type SidePanelButton, type WidgetActionDescriptor, type WidgetContext } from './contributions';
-import { composeSidebar, type SidebarComposition } from './sidebar-composition';
+import { composeSidebar, SIDEBAR_ACTIONS_SLOT, SIDEBAR_PANELS_SLOT, type SidebarComposition } from './sidebar-composition';
+import { attachToolbarDrag } from '../ui/dragReorder';
 import { css } from '@luxalgo/vela-ui/css';
 import { t } from '@luxalgo/vela-ui/t';
 
@@ -20,8 +21,40 @@ const TEXT = {
 } as const;
 
 export const SIDEBAR_WIDTH_PX = 52;
-export const DEFAULT_SIDEBAR_ODD_COLOR = '#f97316';
+export const DEFAULT_SIDEBAR_ODD_COLOR = '#f97316'; // palette-exempt: default sidebar icon stripe color
 export const DEFAULT_SIDEBAR_EVEN_COLOR = '#ffffff';
+const SIDEBAR_ORDER_STORAGE = 'vela-sidebar-order-v1';
+
+interface SavedSidebarOrder {
+    top: string[];
+    bottom: string[];
+}
+
+function readSidebarOrder(): SavedSidebarOrder | null {
+    try {
+        if (typeof localStorage === 'undefined' || typeof localStorage.getItem !== 'function') return null;
+        const raw = localStorage.getItem(SIDEBAR_ORDER_STORAGE);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as Partial<SavedSidebarOrder>;
+        if (!Array.isArray(parsed.top) || !Array.isArray(parsed.bottom)) return null;
+        return {
+            top: parsed.top.filter((id): id is string => typeof id === 'string'),
+            bottom: parsed.bottom.filter((id): id is string => typeof id === 'string'),
+        };
+    } catch {
+        return null;
+    }
+}
+
+function writeSidebarOrder(order: SavedSidebarOrder): void {
+    try {
+        if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+            localStorage.setItem(SIDEBAR_ORDER_STORAGE, JSON.stringify(order));
+        }
+    } catch {
+        /* best-effort persistence */
+    }
+}
 
 const STYLE_ID = 'vela-sidebar';
 const CSS = css`@layer vela.chrome {
@@ -44,11 +77,12 @@ const CSS = css`@layer vela.chrome {
 }
 .vela-sidebar::-webkit-scrollbar { display: none; }
 [data-layout='mobile'] .vela-sidebar { display: none; }
-.vela-sidebar-section, .vela-sidebar-group { display: flex; flex-direction: column; align-items: center; gap: 10px; }
-.vela-sidebar-sep { width: 24px; height: 1px; margin: 2px 0; background: ${t.border}; }
+.vela-sidebar-section, .vela-sidebar-group { flex: none; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.vela-sidebar-sep { flex: none; width: 24px; height: 1px; margin: 2px 0; background: ${t.border}; }
 .vela-sidebar-btn {
     all: unset;
     box-sizing: border-box;
+    flex: none;
     position: relative;
     display: inline-flex;
     align-items: center;
@@ -70,6 +104,7 @@ const CSS = css`@layer vela.chrome {
 .vela-sidebar-btn:hover { background: ${t.hover}; color: ${t.fg.bright}; }
 .vela-sidebar-btn:active { transform: scale(0.92); }
 .vela-sidebar-btn[data-active='1'] { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-sidebar-btn[data-dragging='1'] { cursor: grabbing; background: ${t.surface.elev}; color: ${t.fg.bright}; box-shadow: ${t.shadow.dialog}; transition: none; }
 .vela-sidebar-btn:focus-visible { outline: 2px solid ${t.focus}; outline-offset: -2px; }
 .vela-sidebar-btn[data-sidebar-parity='odd'] { color: var(--_sidebar-icon-odd, ${DEFAULT_SIDEBAR_ODD_COLOR}); }
 .vela-sidebar-btn[data-sidebar-parity='even'] { color: var(--_sidebar-icon-even, ${DEFAULT_SIDEBAR_EVEN_COLOR}); }
@@ -110,14 +145,23 @@ export interface SidebarOptions {
     context(): WidgetContext;
 }
 
+export interface SidebarBuiltinButton {
+    id: string;
+    order?: number;
+    title: () => string;
+    icon: string;
+    active?: () => boolean;
+    run: (anchor: HTMLElement) => void;
+}
+
 interface Entry {
     id: string;
-    kind: 'panel' | 'action';
+    kind: 'panel' | 'action' | 'builtin';
     order: number;
     title: string;
     icon: string;
     active: boolean;
-    run(): void;
+    run(anchor: HTMLElement): void;
 }
 
 export class Sidebar implements PanelChrome {
@@ -125,6 +169,7 @@ export class Sidebar implements PanelChrome {
     private readonly topEl: HTMLElement;
     private readonly bottomEl: HTMLElement;
     private panels: SidePanelButton[] = [];
+    private builtins: SidebarBuiltinButton[] = [];
     private onPanel: (id: string) => void = () => {};
     private readonly open = new Set<string>();
     private readonly badges = new Map<string, string>();
@@ -136,6 +181,8 @@ export class Sidebar implements PanelChrome {
     private live = false;
     private oddColor = DEFAULT_SIDEBAR_ODD_COLOR;
     private evenColor = DEFAULT_SIDEBAR_EVEN_COLOR;
+    private customOrder: SavedSidebarOrder | null = readSidebarOrder();
+    private readonly disposeDrag: () => void;
 
     constructor(private readonly opts: SidebarOptions) {
         const doc = opts.host.ownerDocument;
@@ -150,7 +197,49 @@ export class Sidebar implements PanelChrome {
         this.bottomEl.className = 'vela-sidebar-section';
         this.bottomEl.dataset.section = 'bottom';
         this.el.append(this.topEl, this.bottomEl);
+        this.disposeDrag = attachToolbarDrag(this.el, {
+            axis: 'y',
+            items: () => [
+                ...[...this.topEl.querySelectorAll<HTMLElement>('.vela-sidebar-btn[data-id]')].map((el) => ({
+                    id: el.dataset.id!,
+                    el,
+                    section: 'top',
+                })),
+                ...[...this.bottomEl.querySelectorAll<HTMLElement>('.vela-sidebar-btn[data-id]')].map((el) => ({
+                    id: el.dataset.id!,
+                    el,
+                    section: 'bottom',
+                })),
+            ],
+            resolveSection: (_x, clientY, current) => {
+                const topRect = this.topEl.getBoundingClientRect();
+                const bottomRect = this.bottomEl.getBoundingClientRect();
+                if (bottomRect.height > 0 && clientY >= bottomRect.top - 12) return 'bottom';
+                if (topRect.height > 0 && clientY <= topRect.bottom + 12) return 'top';
+                return current;
+            },
+            onReorder: ({ movedId, fromSection, toSection, toSectionIdx }) => {
+                this.reorderIcon(movedId, fromSection === 'bottom' ? 'bottom' : 'top', toSection === 'bottom' ? 'bottom' : 'top', toSectionIdx);
+            },
+        });
         this.relocalize();
+    }
+
+    private reorderIcon(movedId: string, fromSection: 'top' | 'bottom', toSection: 'top' | 'bottom', toSectionIdx: number): void {
+        const readSection = (el: HTMLElement): string[] =>
+            [...el.querySelectorAll<HTMLElement>('.vela-sidebar-btn[data-id]')].map((b) => b.dataset.id!);
+        const top = readSection(this.topEl);
+        const bottom = readSection(this.bottomEl);
+        const src = fromSection === 'top' ? top : bottom;
+        const dst = toSection === 'top' ? top : bottom;
+        const oldIdx = src.indexOf(movedId);
+        if (oldIdx < 0) return;
+        src.splice(oldIdx, 1);
+        const clamped = Math.max(0, Math.min(dst.length, toSectionIdx));
+        dst.splice(clamped, 0, movedId);
+        this.customOrder = { top, bottom };
+        writeSidebarOrder(this.customOrder);
+        this.render();
     }
 
     setPanelButtons(buttons: readonly SidePanelButton[], onClick: (id: string) => void): void {
@@ -164,6 +253,16 @@ export class Sidebar implements PanelChrome {
         else this.open.delete(id);
         const b = this.buttons.get(id);
         if (b) this.paintActive(b, open);
+    }
+
+    setBuiltinButtons(buttons: readonly SidebarBuiltinButton[]): void {
+        this.builtins = [...buttons];
+        this.render();
+    }
+
+    setBuiltinActive(id: string, active: boolean): void {
+        const b = this.buttons.get(id);
+        if (b) this.paintActive(b, active);
     }
 
     setBadge(id: string, badge: string | number | null): void {
@@ -215,11 +314,24 @@ export class Sidebar implements PanelChrome {
         this.buttons.clear();
         const entries: Entry[] = [
             ...this.panels.map((p, i) => ({ id: p.id, kind: 'panel' as const, order: i, title: p.title, icon: p.icon, active: this.open.has(p.id), run: () => this.onPanel(p.id) })),
+            ...this.builtins.map((b, i) => ({ id: b.id, kind: 'builtin' as const, order: b.order ?? i, title: b.title(), icon: b.icon, active: safe(() => b.active?.() ?? false), run: (anchor: HTMLElement) => b.run(anchor) })),
             ...(this.live ? this.actions(this.opts.context()) : []),
         ];
+        const comp = this.customOrder
+            ? {
+                  top:
+                      !this.opts.composition?.top || this.opts.composition.top.includes(SIDEBAR_PANELS_SLOT)
+                          ? [...this.customOrder.top, SIDEBAR_PANELS_SLOT]
+                          : this.customOrder.top,
+                  bottom:
+                      !this.opts.composition?.bottom || this.opts.composition.bottom.includes(SIDEBAR_ACTIONS_SLOT)
+                          ? [...this.customOrder.bottom, SIDEBAR_ACTIONS_SLOT]
+                          : this.customOrder.bottom,
+              }
+            : this.opts.composition;
         const layout = composeSidebar(
             entries.filter((e) => !this.hidden.has(e.id)),
-            this.opts.composition,
+            comp,
         );
         const nextParity = { index: 0 };
         this.topEl.replaceChildren(...this.groups(layout.top, nextParity));
@@ -232,6 +344,7 @@ export class Sidebar implements PanelChrome {
     }
 
     destroy(): void {
+        this.disposeDrag();
         for (const t of this.tooltips) t.destroy();
         this.tooltips = [];
         this.el.remove();
@@ -286,7 +399,7 @@ export class Sidebar implements PanelChrome {
         // The same hooks as the topbar's and the mobile bar's buttons: a plugin anchors its
         // popover to `[data-action-id="<its id>"]`.
         if (e.kind === 'action') b.dataset.actionId = e.id;
-        else b.dataset.panelId = e.id;
+        else if (e.kind === 'panel') b.dataset.panelId = e.id;
         b.setAttribute('aria-label', e.title);
         b.appendChild(iconEl(e.icon, doc));
         const badge = this.badges.get(e.id);
@@ -297,7 +410,7 @@ export class Sidebar implements PanelChrome {
             b.appendChild(span);
         }
         this.paintActive(b, e.active);
-        b.addEventListener('click', () => e.run());
+        b.addEventListener('click', () => e.run(b));
         this.tooltips.push(new Tooltip(b, { content: e.title, side: 'left', triggerId: `vela-sidebar-${e.id}`, host: this.opts.host }));
         this.buttons.set(e.id, b);
         return b;

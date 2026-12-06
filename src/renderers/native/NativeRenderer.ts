@@ -100,6 +100,7 @@ import { rendererLayers, foldBaseModulation, type RendererLayerArgs, type Render
 import { stackLayers } from './core/layerStacking';
 import { layerAbove, layerBelow, loweredZ, priceStack, raisedZ, untie, type StackEntry } from './core/overlayStack';
 import { applyAttributionMarkTheme, attributionMarkColor, createAttributionMark, createCustomMark } from './chrome/AttributionMark';
+import { startBunnyStartupOverlay, type BunnyStartupHandle } from './chrome/BunnyStartupOverlay';
 import { rasterizeOverlay } from '../shared/dom-raster';
 import type { HostSettingsSection } from './chrome/SettingsDialog';
 import { settingsIdCatalog } from './chrome/settings-visibility';
@@ -324,6 +325,7 @@ export class NativeRenderer implements IChartRenderer {
      *  flight with nothing painted (first load, market switch). Rebuilt per show, so it
      *  picks up the current theme without a setTheme hook. */
     private loadingEl: HTMLElement | null = null;
+    private bunnyStartup: BunnyStartupHandle | null = null;
     private modelAlpha = 1; // indicator-model opacity: 0 during the candle reveal, fades to 1 after
     private targetBarSpacing = 0; // eased zoom target
     private viewportTarget: ViewportState | null = null; // full-scale animated range glide target
@@ -931,6 +933,18 @@ export class NativeRenderer implements IChartRenderer {
                 wickUpColor: s.candle.wickUpColor ?? this.candleUp,
                 wickDownColor: s.candle.wickDownColor ?? this.candleDown,
             },
+            hollow: {
+                upColor: s.hollow.upColor ?? this.candleUp,
+                downColor: s.hollow.downColor ?? this.candleDown,
+                bodyVisible: s.hollow.bodyVisible,
+                borderVisible: s.hollow.borderVisible,
+                borderUpColor: s.hollow.borderUpColor ?? s.hollow.upColor ?? this.candleUp,
+                borderDownColor: s.hollow.borderDownColor ?? s.hollow.downColor ?? this.candleDown,
+                wickVisible: s.hollow.wickVisible,
+                wickUpColor: s.hollow.wickUpColor ?? s.hollow.upColor ?? this.candleUp,
+                wickDownColor: s.hollow.wickDownColor ?? s.hollow.downColor ?? this.candleDown,
+                colorByPrevClose: s.hollow.colorByPrevClose,
+            },
             bars: {
                 upColor: s.bars.upColor ?? this.candleUp,
                 downColor: s.bars.downColor ?? this.candleDown,
@@ -1100,6 +1114,20 @@ export class NativeRenderer implements IChartRenderer {
             wickVisible: next.candles.wickVisible,
             wickUpColor: next.candles.wickUpColor,
             wickDownColor: next.candles.wickDownColor,
+        };
+        const prevHollowUp = s.hollow.upColor ?? prevTheme.upColor;
+        const prevHollowDown = s.hollow.downColor ?? prevTheme.downColor;
+        s.hollow = {
+            upColor: keepInherit(s.hollow.upColor, next.hollow.upColor, prevTheme.upColor),
+            downColor: keepInherit(s.hollow.downColor, next.hollow.downColor, prevTheme.downColor),
+            bodyVisible: next.hollow.bodyVisible,
+            borderVisible: next.hollow.borderVisible,
+            borderUpColor: keepInherit(s.hollow.borderUpColor, next.hollow.borderUpColor, prevHollowUp),
+            borderDownColor: keepInherit(s.hollow.borderDownColor, next.hollow.borderDownColor, prevHollowDown),
+            wickVisible: next.hollow.wickVisible,
+            wickUpColor: keepInherit(s.hollow.wickUpColor, next.hollow.wickUpColor, prevHollowUp),
+            wickDownColor: keepInherit(s.hollow.wickDownColor, next.hollow.wickDownColor, prevHollowDown),
+            colorByPrevClose: next.hollow.colorByPrevClose,
         };
         // stacking — the candles' draw-order key plus each indicator's. Seeding an id BEFORE its
         // indicator mounts also works: assignIndicatorZ keeps an existing key, so a restored
@@ -1570,6 +1598,15 @@ export class NativeRenderer implements IChartRenderer {
             wickUpColor: follow(s.candle.wickUpColor),
             wickDownColor: follow(s.candle.wickDownColor),
         };
+        s.hollow = {
+            ...s.hollow,
+            upColor: follow(s.hollow.upColor),
+            downColor: follow(s.hollow.downColor),
+            borderUpColor: follow(s.hollow.borderUpColor),
+            borderDownColor: follow(s.hollow.borderDownColor),
+            wickUpColor: follow(s.hollow.wickUpColor),
+            wickDownColor: follow(s.hollow.wickDownColor),
+        };
         s.bars = { upColor: follow(s.bars.upColor), downColor: follow(s.bars.downColor) };
         s.line = { ...s.line, color: follow(s.line.color) };
         s.area = { ...s.area, lineColor: follow(s.area.lineColor), topColor: follow(s.area.topColor) };
@@ -1684,6 +1721,8 @@ export class NativeRenderer implements IChartRenderer {
         this.positionAttribution();
         this.wrapper.appendChild(this.attributionEl);
         container.appendChild(this.wrapper);
+        this.bunnyStartup?.destroy();
+        this.bunnyStartup = startBunnyStartupOverlay(this.wrapper);
         this.applyRootAttributes();
         this.applyBackground();
 
@@ -2161,6 +2200,8 @@ export class NativeRenderer implements IChartRenderer {
         if (this.introRaf != null) cancelAnimationFrame(this.introRaf);
         this.loadingEl?.remove();
         this.loadingEl = null;
+        this.bunnyStartup?.destroy();
+        this.bunnyStartup = null;
         if (this.countdownUnsub != null) { this.countdownUnsub(); this.countdownUnsub = null; }
         this.scheduler?.destroy();
         this.animator?.stop();

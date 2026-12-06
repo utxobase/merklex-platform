@@ -966,7 +966,15 @@ export class WebGL2Backend implements IRenderBackend {
         const tier = candleTier(spacing);
         // A candle-based plugin style paints with its OWN cosmetics (unset keys inherit
         // the shared candles block); built-ins pass through untouched.
-        const paint = effectiveCandlePaint(scene.style.candle, scene.candleOverride, theme.upColor, theme.downColor);
+        const hollow = scene.priceStyle === 'hollow';
+        const paint = hollow
+            ? {
+                  up: scene.style.hollow.upColor ?? theme.upColor,
+                  down: scene.style.hollow.downColor ?? theme.downColor,
+                  candle: scene.style.hollow,
+              }
+            : effectiveCandlePaint(scene.style.candle, scene.candleOverride, theme.upColor, theme.downColor);
+        const byPrevClose = hollow && scene.style.hollow.colorByPrevClose;
         const up = paint.up;
         const down = paint.down;
         const cs = paint.candle;
@@ -978,8 +986,9 @@ export class WebGL2Backend implements IRenderBackend {
         const bodyStickAlpha = cs.bodyVisible ? this.candleBodyAlpha : this.candleStructureAlpha;
         if (tier === 'aggregate') {
             if (stick === 'body') b.alpha = bodyStickAlpha;
-            this.emitCandlesAggregated(b, bars, i0, i1, coords, pane, (bar) => {
-                const isUp = bar.close >= bar.open;
+            this.emitCandlesAggregated(b, bars, i0, i1, coords, pane, (bar, idx) => {
+                const prev = byPrevClose && idx > 0 ? bars[idx - 1] : undefined;
+                const isUp = prev ? bar.close >= prev.close : bar.close >= bar.open;
                 return candleStickColor(cs, stick, isUp, barColors.get(bar.time) ?? (isUp ? up : down));
             }, stick);
             return;
@@ -995,7 +1004,9 @@ export class WebGL2Backend implements IRenderBackend {
             // Wick + body snapped to the device grid as one unit, so the wick is always
             // dead-center in the body and the gap between candles stays uniform.
             const g = candleGeometry(coords.logicalToX(i), spacing, coords.dpr, this.candleBodyScale);
-            const isUp = bar.close >= bar.open;
+            const prev = byPrevClose && i > 0 ? bars[i - 1] : undefined;
+            const isUp = prev ? bar.close >= prev.close : bar.close >= bar.open;
+            const hollowUp = hollow && bar.close >= bar.open;
             const dir = isUp ? up : down;
             const bc = barColors.get(bar.time);
             const bodyColorStr = bc ?? dir;
@@ -1032,7 +1043,7 @@ export class WebGL2Backend implements IRenderBackend {
                 }
             }
             if (drawBody) {
-                if (cs.bodyVisible) {
+                if (cs.bodyVisible && !hollowUp) {
                     b.alpha = this.candleBodyAlpha;
                     b.rect(g.bodyX, bodyTop, g.bodyW, bodyH, c);
                 }
@@ -1062,7 +1073,7 @@ export class WebGL2Backend implements IRenderBackend {
      * paint rule (candles and OHLC bars resolve theirs differently); `extent` is what
      * each bar covers — high to low, or open to close for candles whose wick is hidden.
      */
-    private emitCandlesAggregated(b: Batch, bars: OHLCV[], i0: number, i1: number, coords: CoordinateSystem, pane: PaneNode, colorOf: (bar: OHLCV) => string, extent: 'range' | 'body' = 'range'): void {
+    private emitCandlesAggregated(b: Batch, bars: OHLCV[], i0: number, i1: number, coords: CoordinateSystem, pane: PaneNode, colorOf: (bar: OHLCV, index: number) => string, extent: 'range' | 'body' = 'range'): void {
         const yOf = (price: number): number => coords.priceToY(price, pane.scale, pane.bounds);
         // A body can be flat (a doji): it keeps one device pixel, as a wide candle's does.
         const minH = extent === 'body' ? 1 / coords.dpr : 0;

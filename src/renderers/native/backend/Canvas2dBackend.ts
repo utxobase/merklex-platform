@@ -518,7 +518,15 @@ export class Canvas2dBackend implements IRenderBackend {
         const tier = candleTier(spacing);
         // A candle-based plugin style paints with its OWN cosmetics (unset keys inherit
         // the shared candles block); built-ins pass through untouched.
-        const paint = effectiveCandlePaint(scene.style.candle, scene.candleOverride, theme.upColor, theme.downColor);
+        const hollow = scene.priceStyle === 'hollow';
+        const paint = hollow
+            ? {
+                  up: scene.style.hollow.upColor ?? theme.upColor,
+                  down: scene.style.hollow.downColor ?? theme.downColor,
+                  candle: scene.style.hollow,
+              }
+            : effectiveCandlePaint(scene.style.candle, scene.candleOverride, theme.upColor, theme.downColor);
+        const byPrevClose = hollow && scene.style.hollow.colorByPrevClose;
         const cs = paint.candle;
         // Too thin for a body, the stick IS the candle: it spans whatever part is still
         // visible, so hiding the wick alone never empties the pane at these zooms.
@@ -528,8 +536,9 @@ export class Canvas2dBackend implements IRenderBackend {
         const bodyStickAlpha = cs.bodyVisible ? this.candleBodyAlpha : this.candleStructureAlpha;
         if (tier === 'aggregate') {
             if (stick === 'body') ctx.globalAlpha = bodyStickAlpha;
-            this.drawCandlesAggregated(ctx, bars, i0, i1, coords, pane, (b) => {
-                const up = b.close >= b.open;
+            this.drawCandlesAggregated(ctx, bars, i0, i1, coords, pane, (b, idx) => {
+                const prev = byPrevClose && idx > 0 ? bars[idx - 1] : undefined;
+                const up = prev ? b.close >= prev.close : b.close >= b.open;
                 return candleStickColor(cs, stick, up, barColors.get(b.time) ?? (up ? paint.up : paint.down));
             }, stick);
             return;
@@ -546,7 +555,9 @@ export class Canvas2dBackend implements IRenderBackend {
             // dead-center in the body and the gap between candles stays uniform.
             const g = candleGeometry(coords.logicalToX(i), spacing, coords.dpr, this.candleBodyScale);
             const x = g.center;
-            const up = b.close >= b.open;
+            const prev = byPrevClose && i > 0 ? bars[i - 1] : undefined;
+            const up = prev ? b.close >= prev.close : b.close >= b.open;
+            const hollowUp = hollow && b.close >= b.open;
             const dir = up ? paint.up : paint.down;
             const bc = barColors.get(b.time);
             const color = bc ?? dir;
@@ -594,7 +605,7 @@ export class Canvas2dBackend implements IRenderBackend {
                 ctx.stroke();
             }
             if (drawBody) {
-                if (cs.bodyVisible) {
+                if (cs.bodyVisible && !hollowUp) {
                     ctx.globalAlpha = this.candleBodyAlpha;
                     ctx.fillStyle = color;
                     ctx.fillRect(g.bodyX, top, g.bodyW, bodyH);
@@ -633,7 +644,7 @@ export class Canvas2dBackend implements IRenderBackend {
         i1: number,
         coords: CoordinateSystem,
         pane: PaneNode,
-        colorOf: (bar: OHLCV) => string,
+        colorOf: (bar: OHLCV, index: number) => string,
         extent: 'range' | 'body' = 'range',
     ): void {
         const yOf = (price: number): number => coords.priceToY(price, pane.scale, pane.bounds);

@@ -9,6 +9,7 @@ import { holdForExit, type SurfaceExit } from '@luxalgo/vela-ui/surface-exit';
 import { msg } from '../../../core/i18n/message';
 import { textOf, upperCase } from '../../../core/i18n/text';
 import type { MessageLike, Translator } from '../../../core/i18n/types';
+import { attachToolbarDrag } from '../../../ui/dragReorder';
 import { css } from '@luxalgo/vela-ui/css';
 import { t } from '@luxalgo/vela-ui/t';
 
@@ -47,6 +48,30 @@ export const TOOLBAR_COLLAPSED_WIDTH = 16;
 const FLYOUT_GAP = 3;
 /** Default icon size (px) matching the right sidebar's 26px icons. */
 const TOOLBAR_ICON_SIZE = 26;
+const DTB_ORDER_STORAGE = 'vela-drawing-toolbar-order-v1';
+
+function readDtbOrder(): string[] | null {
+    try {
+        if (typeof localStorage === 'undefined' || typeof localStorage.getItem !== 'function') return null;
+        const raw = localStorage.getItem(DTB_ORDER_STORAGE);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as unknown;
+        if (!Array.isArray(parsed)) return null;
+        return parsed.filter((id): id is string => typeof id === 'string');
+    } catch {
+        return null;
+    }
+}
+
+function writeDtbOrder(order: readonly string[]): void {
+    try {
+        if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+            localStorage.setItem(DTB_ORDER_STORAGE, JSON.stringify(order));
+        }
+    } catch {
+        /* best-effort persistence */
+    }
+}
 
 /** Cosmetic/placement options — defaults reproduce the in-renderer docked bar exactly. */
 export interface DrawingToolbarOptions {
@@ -132,6 +157,8 @@ export class DrawingToolbar {
     private readonly tipText = new WeakMap<HTMLElement, string>(); // per-anchor tooltip text (magnet's changes with mode)
     /** Chrome-tooltip disposers — flushed whenever the cells are recreated (rebuild/destroy). */
     private tipDisposers: Array<() => void> = [];
+    private customOrder: string[] | null = readDtbOrder();
+    private readonly disposeDrag: () => void;
 
     /** Explicit border override from options; `null` follows the live theme's border. */
     private readonly borderOverride: string | null;
@@ -167,6 +194,21 @@ export class DrawingToolbar {
         this.root.className = 'vela-dtb';
         this.styleRoot();
         host.appendChild(this.root);
+        this.disposeDrag = attachToolbarDrag(this.root, {
+            axis: 'y',
+            ignore: (target) => Boolean(target.closest('.vela-dtb-arrow')),
+            items: () =>
+                [...this.root.querySelectorAll<HTMLElement>('[data-dtb-item-id]')].map((el) => ({
+                    id: el.dataset.dtbItemId!,
+                    el,
+                })),
+            onStart: () => this.closeFlyout(),
+            onReorder: ({ nextIds }) => {
+                this.customOrder = nextIds;
+                writeDtbOrder(nextIds);
+                this.rebuild();
+            },
+        });
     }
 
     private t(m: MessageLike, values?: Record<string, string | number>): string {
@@ -273,6 +315,7 @@ export class DrawingToolbar {
     }
 
     destroy(): void {
+        this.disposeDrag();
         this.closeFlyout();
         for (const { exit } of [...this.exitingFlyouts.values()]) exit.finish();
         this.closeFavBar(true);
@@ -286,32 +329,70 @@ export class DrawingToolbar {
         this.root.replaceChildren();
         this.groupCells.clear();
         this.groupIcons.clear();
+
+        const itemEls = new Map<string, HTMLElement>();
+        const registerItem = (id: string, el: HTMLElement): void => {
+            el.dataset.dtbItemId = id;
+            itemEls.set(id, el);
+        };
+
         this.cursorBtn = this.makeButton(CURSOR_ICON, this.t(TEXT.cursor), () => this.onCursorClick());
-        this.root.appendChild(this.cursorBtn);
-        if (this.def.groups.length > 0) this.root.appendChild(this.divider());
+        registerItem('cursor', this.cursorBtn);
+
+        const groupIds: string[] = [];
         for (const g of this.def.groups) {
-            const cell = this.makeGroupCell(g);
-            this.root.appendChild(cell);
-            this.paintGroupIcon(g);
+            const id = `group:${g.id}`;
+            groupIds.push(id);
+            registerItem(id, this.makeGroupCell(g));
         }
+
         // Measure ruler + eraser + magnet — renderer-local modes, not persistent-drawing tools.
-        this.root.appendChild(this.divider());
         this.measureBtn = this.makeButton(RULER_ICON, this.t(TEXT.measure), () => this.onMeasure());
-        this.root.appendChild(this.measureBtn);
+        registerItem('measure', this.measureBtn);
         this.eraserBtn = this.makeButton(ERASER_ICON, this.t(TEXT.eraser), () => this.onEraser());
-        this.root.appendChild(this.eraserBtn);
-        this.root.appendChild(this.makeMagnetCell());
+        registerItem('eraser', this.eraserBtn);
+        registerItem('magnet', this.makeMagnetCell());
         this.stayBtn = this.makeButton(STAY_ICON, this.t(TEXT.stay), () => this.toggleStay());
-        this.root.appendChild(this.stayBtn);
+        registerItem('stay', this.stayBtn);
         // Drawings-sync toggle — only a multi-chart host provides the callback.
         if (this.onDrawingsSync) {
             this.syncBtn = this.makeButton(SYNC_ICON, this.t(TEXT.sync), () => this.toggleDrawingsSync());
-            this.root.appendChild(this.syncBtn);
+            registerItem('sync', this.syncBtn);
+        } else {
+            this.syncBtn = null;
         }
         // Star button — toggles the movable floating bar of favorited drawing tools.
         this.favBarBtn = this.makeButton(STAR_ICON, this.t(TEXT.favoritesBar), () => this.toggleFavBar());
         this.favBarBtn.classList.add('vela-dtb-fav-toggle');
-        this.root.appendChild(this.favBarBtn);
+        registerItem('favBar', this.favBarBtn);
+
+        const defaultOrder = [
+            'cursor',
+            ...groupIds,
+            'measure',
+            'eraser',
+            'magnet',
+            'stay',
+            ...(this.onDrawingsSync ? ['sync'] : []),
+            'favBar',
+        ];
+        const orderedIds = this.mergeOrder(defaultOrder);
+        const firstGroupIdx = orderedIds.findIndex((id) => id.startsWith('group:'));
+        let lastGroupIdx = -1;
+        for (let i = orderedIds.length - 1; i >= 0; i -= 1) {
+            if (orderedIds[i]!.startsWith('group:')) {
+                lastGroupIdx = i;
+                break;
+            }
+        }
+        for (const [i, id] of orderedIds.entries()) {
+            if (i === firstGroupIdx && i > 0) this.root.appendChild(this.divider());
+            const el = itemEls.get(id);
+            if (el) this.root.appendChild(el);
+            if (i === lastGroupIdx && i < orderedIds.length - 1) this.root.appendChild(this.divider());
+        }
+        for (const g of this.def.groups) this.paintGroupIcon(g);
+
         // Collapse/expand toggle — pinned to the bottom; the only child a collapsed strip shows.
         this.collapseBtn = this.makeButton(COLLAPSE_ICON, this.t(TEXT.collapse), () => this.toggleCollapsed());
         this.collapseBtn.classList.add('vela-dtb-collapse');
@@ -324,6 +405,22 @@ export class DrawingToolbar {
         this.paintFavBarBtn();
         this.paintCollapse();
         this.highlight();
+    }
+
+    private mergeOrder(defaultOrder: readonly string[]): string[] {
+        if (!this.customOrder) return [...defaultOrder];
+        const valid = new Set(defaultOrder);
+        const seen = new Set<string>();
+        const merged: string[] = [];
+        for (const id of this.customOrder) {
+            if (!valid.has(id) || seen.has(id)) continue;
+            seen.add(id);
+            merged.push(id);
+        }
+        for (const id of defaultOrder) {
+            if (!seen.has(id)) merged.push(id);
+        }
+        return merged;
     }
 
     /** Collapse to a slim expand-strip / restore the full bar, and tell the host so a
@@ -1149,6 +1246,7 @@ function ensureStyles(): void {
 .vela-dtb-icon:active .vela-dtb-hit{transform:scale(0.92);}
 .vela-dtb-cell[data-active='1'] .vela-dtb-icon{color:${t.fg.bright};}
 .vela-dtb-cell[data-active='1'] .vela-dtb-icon .vela-dtb-hit{background:${t.active};}
+.vela-dtb-btn[data-dragging='1'],.vela-dtb-cell[data-dragging='1']{cursor:grabbing;background:${t.surface.elev};color:${t.fg.bright};border-radius:${t.radius.md};box-shadow:${t.shadow.dialog};transition:none;}
 .vela-dtb-arrow{position:absolute;inset-inline-end:1px;top:50%;transform:translateY(-50%);display:flex;align-items:center;justify-content:center;background:transparent;border:none;color:inherit;cursor:pointer;padding:0;opacity:0;pointer-events:none;transition:opacity ${t.dur.fast} ease,color ${t.dur.fast} ease;}
 .vela-dtb-cell:hover .vela-dtb-arrow,.vela-dtb-icon:hover~.vela-dtb-arrow,.vela-dtb-cell.vela-open .vela-dtb-arrow{opacity:1;pointer-events:auto;}
 .vela-dtb-arrow:hover{color:${t.fg.bright};}

@@ -29,6 +29,8 @@ import { registerNewsPanel } from '../src/widget/news';
 import { registerEventsPanel } from '../src/widget/events';
 import { registerHyperliquidPanel } from '../src/widget/hyperliquid';
 import { registerCoinglassPanel } from '../src/widget/coinglass';
+import { registerGeminiPanel } from '../src/widget/gemini';
+import { registerPlaygroundLink } from '../src/widget/playground-link';
 
 registerWatchlistPanel();
 registerPineEditorPanel();
@@ -36,6 +38,8 @@ registerNewsPanel();
 registerEventsPanel();
 registerHyperliquidPanel();
 registerCoinglassPanel();
+registerGeminiPanel();
+registerPlaygroundLink();
 
 // The playground's CUSTOM persistence (shared with the workspace page): with `persist`
 // on, the shell saves and restores EVERYTHING through this adapter — prefs, renderer

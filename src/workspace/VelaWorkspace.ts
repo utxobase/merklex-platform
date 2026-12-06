@@ -36,6 +36,7 @@ import { openIndicatorInPinePanel } from '../widget/pine-editor-panel';
 import { PineScriptEngine } from '../core/engine/pine-engine';
 import { ObjectTree, OBJECT_TREE_TITLE } from '../widget/object-tree';
 import { DataWindow, DATA_WINDOW_TITLE } from '../widget/data-window';
+import { DeleteDrawingsMenu, DELETE_DRAWINGS_LABEL } from '../widget/delete-drawings';
 import type { ScriptRun } from '../core/script-run';
 import { PanelDock } from '../widget/panel-dock';
 import { SymbolPicker } from '../widget/symbol-picker';
@@ -489,6 +490,7 @@ export class VelaWorkspace {
     private pineEditorStrip: DockedStrip | null = null;
     private readonly objectTree: ObjectTree;
     private readonly dataWindow: DataWindow;
+    private readonly deleteDrawings: DeleteDrawingsMenu | null;
     /** The side-panel column, shared by the whole grid. */
     private readonly dock: PanelDock;
     private readonly symbolPicker: SymbolPicker;
@@ -947,6 +949,10 @@ export class VelaWorkspace {
             onTimeframeFavorite: (tf, on) => this.setTimeframeFavorite(tf, on),
             onPriceStyle: (style) => this.active.setPriceStyle(style),
             onPriceStyleFavorite: (style, on) => this.setPriceStyleFavorite(style, on),
+            onStyleSettings: (style) => {
+                if (style && style !== this.active.priceStyle) this.active.setPriceStyle(style);
+                this.active.chart.renderer.openSettings('Symbol');
+            },
             // Single-chart mode: no layout block at all — the topbar renders no layout
             // button and no sync switches (see TopbarOptions.layout).
             layout: this.monoLayout ? undefined : {
@@ -1030,6 +1036,27 @@ export class VelaWorkspace {
         });
         this.objectTree = new ObjectTree(main, (sym) => this.feed.symbolIcon(sym), this.localeState);
         this.dataWindow = new DataWindow(main, this.localeState);
+        this.deleteDrawings =
+            this.sidebar && this.drawingsEnabled
+                ? new DeleteDrawingsMenu({
+                      host: this.root,
+                      chart: () => (this.activeId ? (this.cellsById.get(this.activeId)?.chart ?? null) : null),
+                      i18n: this.localeState,
+                      onOpenChange: (open) => this.sidebar?.setBuiltinActive('deleteDrawings', open),
+                  })
+                : null;
+        if (this.sidebar && this.deleteDrawings) {
+            const menu = this.deleteDrawings;
+            this.sidebar.setBuiltinButtons([
+                {
+                    id: 'deleteDrawings',
+                    title: () => this.t(DELETE_DRAWINGS_LABEL),
+                    icon: 'trash',
+                    active: () => menu.isOpen,
+                    run: (anchor) => menu.toggle(anchor),
+                },
+            ]);
+        }
         this.dock.addBuiltIn({ id: 'dataWindow', title: DATA_WINDOW_TITLE, icon: 'datawindow', order: 10, panel: this.dataWindow, onChart: (c) => this.dataWindow.onChart(c) });
         this.dock.addBuiltIn({ id: 'objects', title: OBJECT_TREE_TITLE, icon: 'objects', order: 20, panel: this.objectTree, onChart: (c) => this.objectTree.onChart(c) });
         this.dock.refresh();
@@ -1470,6 +1497,7 @@ export class VelaWorkspace {
         this.bottombar?.relocalize();
         this.mobileBar?.relocalize();
         this.dock.relocalize();
+        this.deleteDrawings?.setTranslator(this.localeState);
         this.sidebar?.relocalize();
         this.toolbarDef = buildToolbar(this.opts.drawings, this.localeState).definition;
         this.drawToolbar?.setDefinition(this.toolbarDef);
@@ -2242,6 +2270,7 @@ export class VelaWorkspace {
         this.layoutCtl.destroy();
         this.dock.destroy(); // contributed panels; the two built-ins are ours to drop
         this.sidebar?.destroy();
+        this.deleteDrawings?.destroy();
         this.objectTree.destroy();
         this.dataWindow.destroy();
         this.symbolPicker.destroy();
@@ -2287,6 +2316,7 @@ export class VelaWorkspace {
         if (!this.tabSwitching) this.tabBar?.syncActiveSummary(this.def.id, cell.id, cell.symbol);
         this.objectTree.setSymbol(cell.symbol);
         this.dock.onChart(cell.chart); // every docked panel follows the active cell
+        this.deleteDrawings?.onChart(cell.chart);
         this.bottombar?.setActiveRange(cell.activeRangeId);
         this.bottombar?.setSession({ session: cell.session, enabled: cell.sessionAvailable });
         this.projectTimezone(); // under the exchange rule the bar's zone is the active cell's

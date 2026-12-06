@@ -7,6 +7,7 @@ import { textOf } from '../core/i18n/text';
 import type { MenuItemDescriptor } from '@luxalgo/vela-ui/dropdown-menu';
 import { ContextMenu } from '@luxalgo/vela-ui/context-menu';
 import { widgetActions, type ContextMenuPointer, type WidgetContext } from './contributions';
+import { priceStyleIcon, priceStyleLabel } from './topbar';
 import {
     bodyItems,
     composeMenu,
@@ -175,10 +176,12 @@ export class ChartContextMenu {
         if (zone === 'time-axis') {
             return timeAxisItems(this.cbs.timezone?.() ?? String(this.chart?.renderer.get('timezone') ?? 'Etc/UTC'), chart?.i18n);
         }
+        const styleId = typeof chart?.renderer.get('priceStyle') === 'string' ? String(chart.renderer.get('priceStyle')) : null;
         return bodyItems(
             {
                 drawings: chart?.drawings.supported ? chart.drawings.all().length : 0,
                 indicators: chart?.indicators().length ?? 0,
+                ...(styleId ? { style: { label: priceStyleLabel(styleId, chart?.i18n), icon: priceStyleIcon(styleId) } } : {}),
             },
             chart?.i18n,
         );

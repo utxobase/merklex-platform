@@ -827,7 +827,7 @@ export class UserDrawingController implements IDrawingsRendererPort {
             return true;
         }
         if (this.interaction.isPlacing()) {
-            this.interaction.cancel(); // emits tool-finished → the core disarms (stay-mode/brush excepted)
+            this.interaction.cancel(); // emits tool-finished → the core disarms (stay-mode excepted)
             if (this.activeTool != null) this.emit({ kind: 'arm', type: null });
             return true;
         }

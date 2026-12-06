@@ -66,6 +66,12 @@ export interface IndicatorRow {
     nativeType?: string;
     /** Beta badge (native catalog flag). */
     beta?: boolean;
+    /** Community library PineScript indicator (grouped in the separate Communities section). */
+    community?: boolean;
+    /** Optional community script creator handle. */
+    author?: string;
+    /** Optional summary shown in the detail inspector. */
+    description?: string;
     /** Saved user script that can be deleted from the library list. */
     removable?: boolean;
 }
@@ -77,6 +83,7 @@ const TEXT = {
     activeBadge: msg('widget.indicatorPicker.activeBadge', '{count} active'),
     tabAll: msg('widget.indicatorPicker.tab.all', 'All'),
     tabBuiltin: msg('widget.indicatorPicker.tab.builtin', 'Built-in'),
+    tabCommunities: msg('widget.indicatorPicker.tab.communities', 'Communities'),
     tabMine: msg('widget.indicatorPicker.tab.mine', 'Mine'),
     tabFavorites: msg('widget.indicatorPicker.tab.favorites', 'Favorites'),
     beta: msg('widget.indicatorPicker.beta', 'beta'),
@@ -84,12 +91,15 @@ const TEXT = {
     onChart: msg('widget.indicatorPicker.onChart', 'On chart · {count}'),
     onChartSub: msg('widget.indicatorPicker.onChartSub', 'Live indicators mounted right now'),
     general: msg('widget.indicatorPicker.general', 'General'),
+    communities: msg('widget.indicatorPicker.communities', 'Communities'),
+    communityLabel: msg('widget.indicatorPicker.communityLabel', 'Community'),
     myScriptsLabel: msg('widget.indicatorPicker.myScripts', 'My scripts'),
     builtInLabel: msg('widget.indicatorPicker.builtIn', 'Built-in'),
     addBtn: msg('widget.indicatorPicker.add', 'Add'),
     addedBtn: msg('widget.indicatorPicker.added', 'Added'),
     infoHeading: msg('widget.indicatorPicker.infoHeading', 'Information'),
     infoSource: msg('widget.indicatorPicker.infoSource', 'Source'),
+    infoAuthor: msg('widget.indicatorPicker.infoAuthor', 'Author'),
     infoLanguage: msg('widget.indicatorPicker.infoLanguage', 'Language'),
     infoCategory: msg('widget.indicatorPicker.infoCategory', 'Category'),
     infoStatus: msg('widget.indicatorPicker.infoStatus', 'Status'),
@@ -106,8 +116,9 @@ const TEXT = {
 
 /** The category of a row that declares none (an identity: the heading shows {@link TEXT.general}). */
 const GENERAL = 'General';
+const COMMUNITIES_SECTION = '__communities__';
 
-type PickerTab = 'all' | 'builtin' | 'mine' | 'favorites';
+type PickerTab = 'all' | 'builtin' | 'communities' | 'mine' | 'favorites';
 
 const STYLE_ID = 'vela-widget-indpicker';
 const CSS = css`@layer vela.chrome {
@@ -115,62 +126,92 @@ const CSS = css`@layer vela.chrome {
 .vela-ip-dialog[data-slot='dialog-content'] {
     width: min(94vw, 860px);
     max-width: min(94vw, 860px);
-    max-height: min(84vh, 640px);
-    background: ${t.bg};
-    border: 1px solid ${t.border.strong};
-    border-radius: ${t.radius.lg};
+    max-height: min(86vh, 660px);
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 0;
+    overflow: visible;
 }
 .vela-ip-dialog [data-slot='dialog-header'] {
     display: none;
+}
+.vela-ip-dialog [data-slot='dialog-body'][data-flush] {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 0;
+    background: transparent;
+    overflow: visible;
 }
 [data-layout='mobile'] .vela-ip-dialog[data-slot='dialog-content'] {
     width: 100%;
     max-width: 100%;
     max-height: 100%;
+    background: ${t.bg};
 }
-.vela-ip-shell {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding: 4px 2px;
-    height: min(74vh, 560px);
-    min-height: 360px;
-}
-[data-layout='mobile'] .vela-ip-shell {
-    height: auto;
-    min-height: 0;
+[data-layout='mobile'] .vela-ip-dialog [data-slot='dialog-body'][data-flush] {
+    gap: 8px;
+    padding: 8px;
+    overflow: hidden;
 }
 .vela-ip-searchrow {
+    flex: none;
     display: flex;
     align-items: center;
     gap: 10px;
-    height: 44px;
-    padding: 0 12px 0 14px;
-    background: ${t.surface};
-    border: 1px solid ${t.border};
+    height: 52px;
+    padding-block: 0;
+    padding-inline: 16px 12px;
+    background: color-mix(in srgb, ${t.surface} 78%, ${t.surface.elev});
+    backdrop-filter: blur(26px) saturate(1.45);
+    border: 1px solid color-mix(in srgb, ${t.fg.bright} 12%, ${t.border});
     border-radius: ${t.radius.lg};
-    transition: border-color ${t.dur.fast} ${t.ease};
+    box-shadow: ${t.shadow.dialog};
+    transition: border-color ${t.dur.fast} ${t.ease}, outline-color ${t.dur.fast} ${t.ease};
 }
-.vela-ip-searchrow:focus-within { border-color: ${t.border.strong}; }
-.vela-ip-searchrow .vela-icon { color: ${t.fg.muted}; flex: none; }
+.vela-ip-searchrow:focus-within {
+    border-color: ${t.accent};
+    outline: 3px solid color-mix(in srgb, ${t.accent} 22%, transparent);
+}
+.vela-ip-searchicon { color: ${t.fg.muted}; flex: none; transition: color ${t.dur.fast} ${t.ease}; }
+.vela-ip-searchrow:focus-within > .vela-ip-searchicon { color: ${t.accent}; }
+.vela-ip-body {
+    flex: 1 1 auto;
+    height: min(68vh, 520px);
+    min-height: 340px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: color-mix(in srgb, ${t.surface} 84%, ${t.bg});
+    backdrop-filter: blur(26px) saturate(1.4);
+    border: 1px solid color-mix(in srgb, ${t.fg.bright} 11%, ${t.border});
+    border-radius: ${t.radius.lg};
+    box-shadow: ${t.shadow.dialog};
+}
+[data-layout='mobile'] .vela-ip-body {
+    height: auto;
+    min-height: 0;
+}
 .vela-ip-search {
     flex: 1 1 auto;
     min-width: 0;
     background: transparent;
     color: ${t.fg.bright};
     border: none;
-    font-size: 14px;
-    outline: none;
+    font-size: 14.5px;
+    letter-spacing: -0.01em;
+    outline: 2px solid transparent;
 }
 .vela-ip-search::placeholder { color: ${t.fg.muted}; }
 .vela-ip-kbd {
     flex: none;
     display: inline-flex;
     align-items: center;
-    padding: 3px 8px;
-    border-radius: ${t.radius.sm};
-    background: ${t.surface.elev};
-    border: 1px solid ${t.border.soft};
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: color-mix(in srgb, ${t.fg.bright} 6%, ${t.surface.elev});
+    border: 1px solid color-mix(in srgb, ${t.fg.bright} 10%, ${t.border.soft});
     color: ${t.fg.muted};
     font-size: 11px;
     font-weight: 600;
@@ -180,11 +221,11 @@ const CSS = css`@layer vela.chrome {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 4px 9px;
-    border-radius: ${t.radius.md};
-    background: ${t.surface.elev};
-    border: 1px solid ${t.border.soft};
-    color: ${t.fg};
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: color-mix(in srgb, ${t.accent} 14%, ${t.surface.elev});
+    border: 1px solid color-mix(in srgb, ${t.accent} 28%, ${t.border.soft});
+    color: ${t.fg.bright};
     font-size: 11.5px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
@@ -198,41 +239,49 @@ const CSS = css`@layer vela.chrome {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: ${t.radius.md};
+    border-radius: 999px;
+    background: color-mix(in srgb, ${t.fg.bright} 6%, transparent);
     color: ${t.fg.muted};
     cursor: pointer;
+    transition: background ${t.dur.fast} ${t.ease}, color ${t.dur.fast} ${t.ease}, transform ${t.dur.fast} ${t.ease};
 }
-.vela-ip-closebtn:hover { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-ip-closebtn:hover { background: ${t.hover.strong}; color: ${t.fg.bright}; }
+.vela-ip-closebtn:active { transform: scale(0.92); }
 .vela-ip-tabsbar {
     display: flex;
     justify-content: center;
     align-items: center;
     flex: none;
+    padding: 10px 14px;
+    background: color-mix(in srgb, ${t.surface.sunken} 75%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, ${t.fg.bright} 7%, transparent);
 }
 .vela-ip-tabs[data-slot='tabs-list'] {
-    padding: 4px;
-    border-radius: ${t.radius.lg};
-    background: ${t.surface};
-    border: 1px solid ${t.border};
-    gap: 4px;
+    padding: 3px;
+    border-radius: 999px;
+    background: color-mix(in srgb, ${t.fg.bright} 5%, ${t.surface});
+    border: 1px solid color-mix(in srgb, ${t.fg.bright} 8%, ${t.border.soft});
+    gap: 2px;
 }
 .vela-ip-tabs [data-slot='tabs-trigger'] {
-    height: 30px;
+    height: 28px;
     padding: 0 14px;
-    border-radius: ${t.radius.md};
-    font-size: 12.5px;
+    border-radius: 999px;
+    font-size: 12px;
     font-weight: 600;
+    transition: background ${t.dur.fast} ${t.ease}, color ${t.dur.fast} ${t.ease}, transform ${t.dur.fast} ${t.ease};
 }
 .vela-ip-tabs [data-slot='tabs-trigger'][data-selected] {
     background: ${t.fg.bright};
     color: ${t.bg};
+    box-shadow: ${t.shadow};
 }
 .vela-ip-split {
     flex: 1 1 auto;
     min-height: 0;
     display: grid;
-    grid-template-columns: minmax(0, 1.35fr) minmax(240px, 0.85fr);
-    gap: 12px;
+    grid-template-columns: minmax(0, 1.35fr) minmax(250px, 0.85fr);
+    gap: 0;
 }
 [data-layout='mobile'] .vela-ip-split {
     grid-template-columns: minmax(0, 1fr);
@@ -241,10 +290,12 @@ const CSS = css`@layer vela.chrome {
     display: flex;
     flex-direction: column;
     min-height: 0;
-    border-radius: ${t.radius.lg};
-    background: ${t.surface};
-    border: 1px solid ${t.border};
+    background: transparent;
+    border-inline-end: 1px solid ${t.border.soft};
     overflow: hidden;
+}
+[data-layout='mobile'] .vela-ip-leftcard {
+    border-inline-end: none;
 }
 .vela-ip-list {
     flex: 1 1 auto;
@@ -259,11 +310,11 @@ const CSS = css`@layer vela.chrome {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    padding: 8px 10px;
-    margin-bottom: 6px;
-    border-radius: ${t.radius.md};
-    background: ${t.surface.sunken};
-    border: 1px solid ${t.border.soft};
+    padding: 10px;
+    margin-bottom: 8px;
+    border-radius: ${t.radius.lg};
+    background: color-mix(in srgb, ${t.fg.bright} 3%, ${t.surface.sunken});
+    border: 1px solid color-mix(in srgb, ${t.fg.bright} 8%, ${t.border.soft});
 }
 .vela-ip-group {
     color: ${t.fg.muted};
@@ -279,32 +330,43 @@ const CSS = css`@layer vela.chrome {
     align-items: center;
     gap: 10px;
     padding: 8px 10px;
-    border-radius: ${t.radius.md};
+    border-radius: ${t.radius.lg};
     border: 1px solid transparent;
     cursor: pointer;
-    transition: background ${t.dur.fast} ${t.ease}, border-color ${t.dur.fast} ${t.ease};
+    transition: background ${t.dur.fast} ${t.ease}, border-color ${t.dur.fast} ${t.ease}, transform ${t.dur.fast} ${t.ease};
 }
-.vela-ip-row:hover { background: ${t.hover}; }
+.vela-ip-row:hover { background: color-mix(in srgb, ${t.fg.bright} 5%, ${t.hover}); }
+.vela-ip-row:active { transform: scale(0.992); }
 .vela-ip-row[data-selected='1'] {
-    background: ${t.surface.elev};
-    border-color: ${t.border.strong};
+    background: color-mix(in srgb, ${t.accent} 10%, ${t.surface.elev});
+    border-color: color-mix(in srgb, ${t.accent} 34%, ${t.border.strong});
 }
 .vela-ip-tile {
-    width: 34px;
-    height: 34px;
+    width: 36px;
+    height: 36px;
     flex: none;
     border-radius: ${t.radius.md};
-    background: color-mix(in srgb, ${t.up} 12%, ${t.surface.sunken});
-    border: 1px solid color-mix(in srgb, ${t.up} 24%, ${t.border});
+    background: color-mix(in srgb, ${t.up} 14%, ${t.surface.sunken});
+    border: 1px solid color-mix(in srgb, ${t.up} 26%, ${t.border});
     color: ${t.up};
     display: inline-flex;
     align-items: center;
     justify-content: center;
 }
 .vela-ip-tile[data-native='1'] {
-    background: color-mix(in srgb, ${t.accent} 12%, ${t.surface.sunken});
-    border-color: color-mix(in srgb, ${t.accent} 26%, ${t.border});
+    background: color-mix(in srgb, ${t.accent} 14%, ${t.surface.sunken});
+    border-color: color-mix(in srgb, ${t.accent} 28%, ${t.border});
     color: ${t.accent};
+}
+.vela-ip-tile[data-community='1'] {
+    background: color-mix(in srgb, ${t.highlight} 15%, ${t.surface.sunken});
+    border-color: color-mix(in srgb, ${t.highlight} 32%, ${t.border});
+    color: ${t.highlight};
+}
+.vela-ip-ddesc {
+    font-size: 12px;
+    line-height: 1.45;
+    color: ${t.fg.muted};
 }
 .vela-ip-row-meta {
     flex: 1 1 auto;
@@ -360,17 +422,24 @@ const CSS = css`@layer vela.chrome {
     align-items: center;
     gap: 4px;
     height: 26px;
-    padding: 0 10px;
-    border-radius: ${t.radius.md};
-    border: 1px solid ${t.border};
-    background: ${t.surface.sunken};
+    padding: 0 12px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, ${t.fg.bright} 12%, ${t.border});
+    background: color-mix(in srgb, ${t.fg.bright} 6%, ${t.surface.sunken});
     color: ${t.fg.bright};
     font-size: 11.5px;
     font-weight: 600;
+    transition: background ${t.dur.fast} ${t.ease}, border-color ${t.dur.fast} ${t.ease}, transform ${t.dur.fast} ${t.ease};
+}
+.vela-ip-row:hover .vela-ip-pill:not([data-added='1']) {
+    background: ${t.fg.bright};
+    border-color: ${t.fg.bright};
+    color: ${t.bg};
 }
 .vela-ip-pill[data-added='1'] {
-    background: ${t.hover.strong};
-    border-color: ${t.border.strong};
+    background: color-mix(in srgb, ${t.up} 14%, ${t.surface.elev});
+    border-color: color-mix(in srgb, ${t.up} 34%, ${t.border.strong});
+    color: ${t.up};
 }
 .vela-ip-star {
     all: unset;
@@ -383,7 +452,7 @@ const CSS = css`@layer vela.chrome {
     justify-content: center;
     cursor: pointer;
     color: ${t.fg.muted};
-    border-radius: ${t.radius.md};
+    border-radius: 999px;
     border: 1px solid transparent;
     opacity: 0.7;
     transition:
@@ -417,20 +486,19 @@ const CSS = css`@layer vela.chrome {
     justify-content: center;
     cursor: pointer;
     color: ${t.fg.muted};
-    border-radius: ${t.radius.md};
+    border-radius: 999px;
     border: 1px solid ${t.border.soft};
     background: ${t.surface.sunken};
-    transition: background ${t.dur.fast} ${t.ease}, color ${t.dur.fast} ${t.ease};
+    transition: background ${t.dur.fast} ${t.ease}, color ${t.dur.fast} ${t.ease}, transform ${t.dur.fast} ${t.ease};
 }
 .vela-ip-trash:hover { color: ${t.down}; border-color: ${t.border}; background: ${t.hover}; }
+.vela-ip-trash:active { transform: scale(0.92); }
 .vela-ip-detail {
     display: flex;
     flex-direction: column;
     gap: 12px;
-    padding: 14px;
-    border-radius: ${t.radius.lg};
-    background: ${t.surface};
-    border: 1px solid ${t.border};
+    padding: 16px;
+    background: color-mix(in srgb, ${t.surface.sunken} 82%, transparent);
     overflow-y: auto;
 }
 [data-layout='mobile'] .vela-ip-detail {
@@ -438,19 +506,20 @@ const CSS = css`@layer vela.chrome {
 }
 .vela-ip-hero {
     height: 136px;
-    border-radius: ${t.radius.md};
-    background: ${t.surface.sunken};
-    border: 1px solid ${t.border.soft};
+    border-radius: ${t.radius.lg};
+    background: radial-gradient(circle at top, color-mix(in srgb, ${t.accent} 10%, ${t.surface}), ${t.surface.sunken});
+    border: 1px solid color-mix(in srgb, ${t.fg.bright} 8%, ${t.border.soft});
+    box-shadow: ${t.shadow};
     display: flex;
     align-items: center;
     justify-content: center;
 }
 .vela-ip-hero-icon {
-    width: 48px;
-    height: 48px;
+    width: 50px;
+    height: 50px;
     border-radius: ${t.radius.lg};
-    background: color-mix(in srgb, ${t.up} 14%, ${t.surface});
-    border: 1px solid color-mix(in srgb, ${t.up} 28%, ${t.border});
+    background: color-mix(in srgb, ${t.up} 16%, ${t.surface});
+    border: 1px solid color-mix(in srgb, ${t.up} 30%, ${t.border});
     color: ${t.up};
     display: inline-flex;
     align-items: center;
@@ -461,10 +530,16 @@ const CSS = css`@layer vela.chrome {
     border-color: color-mix(in srgb, ${t.accent} 30%, ${t.border});
     color: ${t.accent};
 }
+.vela-ip-hero-icon[data-community='1'] {
+    background: color-mix(in srgb, ${t.highlight} 16%, ${t.surface});
+    border-color: color-mix(in srgb, ${t.highlight} 32%, ${t.border});
+    color: ${t.highlight};
+}
 .vela-ip-hero-icon svg { width: 24px; height: 24px; }
 .vela-ip-dtitle {
     font-size: 16px;
     font-weight: 700;
+    letter-spacing: -0.015em;
     color: ${t.fg.bright};
     line-height: 1.3;
     overflow-wrap: anywhere;
@@ -478,12 +553,12 @@ const CSS = css`@layer vela.chrome {
     all: unset;
     box-sizing: border-box;
     flex: 1 1 auto;
-    height: 34px;
-    padding: 0 14px;
-    border-radius: ${t.radius.md};
-    border: 1px solid ${t.border.strong};
-    background: ${t.surface.elev};
-    color: ${t.fg.bright};
+    height: 36px;
+    padding: 0 16px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    background: ${t.fg.bright};
+    color: ${t.bg};
     font-size: 12.5px;
     font-weight: 600;
     display: inline-flex;
@@ -491,17 +566,23 @@ const CSS = css`@layer vela.chrome {
     justify-content: center;
     gap: 6px;
     cursor: pointer;
-    transition: background ${t.dur.fast} ${t.ease}, transform ${t.dur.fast} ${t.ease};
+    transition: opacity ${t.dur.fast} ${t.ease}, background ${t.dur.fast} ${t.ease}, transform ${t.dur.fast} ${t.ease};
 }
-.vela-ip-dmainbtn:hover { background: ${t.hover.strong}; }
-.vela-ip-dmainbtn:active { transform: scale(0.98); }
+.vela-ip-dmainbtn:hover { opacity: 0.92; }
+.vela-ip-dmainbtn[data-added='1'] {
+    background: color-mix(in srgb, ${t.up} 14%, ${t.surface.elev});
+    color: ${t.up};
+    border-color: color-mix(in srgb, ${t.up} 36%, ${t.border.strong});
+}
+.vela-ip-dmainbtn[data-added='1']:hover { opacity: 1; background: color-mix(in srgb, ${t.up} 20%, ${t.hover.strong}); }
+.vela-ip-dmainbtn:active { transform: scale(0.97); }
 .vela-ip-diconbtn {
     all: unset;
     box-sizing: border-box;
-    width: 34px;
-    height: 34px;
+    width: 36px;
+    height: 36px;
     flex: none;
-    border-radius: ${t.radius.md};
+    border-radius: 999px;
     border: 1px solid ${t.border};
     background: ${t.surface.sunken};
     color: ${t.fg.muted};
@@ -509,8 +590,10 @@ const CSS = css`@layer vela.chrome {
     align-items: center;
     justify-content: center;
     cursor: pointer;
+    transition: background ${t.dur.fast} ${t.ease}, color ${t.dur.fast} ${t.ease}, transform ${t.dur.fast} ${t.ease};
 }
 .vela-ip-diconbtn:hover { background: ${t.hover}; color: ${t.fg.bright}; }
+.vela-ip-diconbtn:active { transform: scale(0.94); }
 .vela-ip-diconbtn[data-active='1'] { color: ${t.accent}; border-color: ${t.border.strong}; }
 .vela-ip-dinfo-hdr {
     font-size: 12.5px;
@@ -587,9 +670,11 @@ export class IndicatorPicker {
         this.closeBtn.setAttribute('aria-label', this.t(TEXT.closeLabel));
         this.closeBtn.addEventListener('click', () => this.close());
 
+        const searchIcon = iconEl('search', doc);
+        searchIcon.classList.add('vela-ip-searchicon');
         const searchRow = doc.createElement('div');
         searchRow.className = 'vela-ip-searchrow';
-        searchRow.append(iconEl('search', doc), this.search, this.kbdHintEl, this.slotPillEl, this.closeBtn);
+        searchRow.append(searchIcon, this.search, this.kbdHintEl, this.slotPillEl, this.closeBtn);
 
         this.tabs = createTabs({
             variant: 'filled',
@@ -618,18 +703,18 @@ export class IndicatorPicker {
         split.className = 'vela-ip-split';
         split.append(leftCard, this.detailEl);
 
-        const shell = doc.createElement('div');
-        shell.className = 'vela-ip-shell';
-        shell.append(searchRow, tabsBar, split);
+        const bodyCard = doc.createElement('div');
+        bodyCard.className = 'vela-ip-body';
+        bodyCard.append(tabsBar, split);
 
         this.dialog = new Dialog({
             title: this.t(TEXT.title),
             ...(opts.i18n ? { i18n: opts.i18n } : {}),
             host: opts.host,
             className: 'vela-ip-dialog',
-            draggable: true,
+            flush: true,
             closeOnInteractOutside: true,
-            content: (body) => body.append(shell),
+            content: (body) => body.append(searchRow, bodyCard),
             onOpenChange: (open) => {
                 this.isOpen = open;
                 if (open) {
@@ -682,6 +767,7 @@ export class IndicatorPicker {
         return [
             { value: 'all', label: this.t(TEXT.tabAll) },
             { value: 'builtin', label: this.t(TEXT.tabBuiltin) },
+            { value: 'communities', label: this.t(TEXT.tabCommunities) },
             { value: 'mine', label: this.t(TEXT.tabMine) },
             { value: 'favorites', label: this.t(TEXT.tabFavorites) },
         ];
@@ -746,10 +832,11 @@ export class IndicatorPicker {
         this.list.replaceChildren();
 
         const matchQuery = (r: IndicatorRow): boolean =>
-            !raw || [r.name, ...(r.aliases ?? [])].some((n) => lower(n).includes(q) || n.toLowerCase().includes(qPlain));
+            !raw || [r.name, ...(r.aliases ?? []), ...(r.author ? [r.author] : [])].some((n) => lower(n).includes(q) || n.toLowerCase().includes(qPlain));
 
         const matchTab = (r: IndicatorRow): boolean => {
             if (this.activeTab === 'builtin') return Boolean(r.native);
+            if (this.activeTab === 'communities') return Boolean(r.community);
             if (this.activeTab === 'mine') return Boolean(r.removable);
             if (this.activeTab === 'favorites') return this.favorites.has(r.name);
             return true;
@@ -771,6 +858,7 @@ export class IndicatorPicker {
             const tile = doc.createElement('span');
             tile.className = 'vela-ip-tile';
             if (r.native) tile.dataset.native = '1';
+            else if (r.community) tile.dataset.community = '1';
             tile.appendChild(iconEl(r.native ? 'indicators' : 'ip-code', doc));
 
             const meta = doc.createElement('div');
@@ -784,9 +872,13 @@ export class IndicatorPicker {
             sub.className = 'vela-ip-sub';
             const avatar = doc.createElement('span');
             avatar.className = 'vela-ip-avatar';
-            avatar.textContent = r.native ? 'V' : 'M';
+            avatar.textContent = r.native ? 'V' : r.community ? 'C' : 'M';
             const srcText = doc.createElement('span');
-            srcText.textContent = r.removable ? this.t(TEXT.myScriptsLabel) : this.t(TEXT.builtInLabel);
+            srcText.textContent = r.removable
+                ? this.t(TEXT.myScriptsLabel)
+                : r.community
+                  ? (r.author ?? this.t(TEXT.communityLabel))
+                  : this.t(TEXT.builtInLabel);
             sub.append(avatar, srcText);
             if (r.beta) {
                 const beta = doc.createElement('span');
@@ -847,13 +939,13 @@ export class IndicatorPicker {
             this.list.appendChild(card);
         }
 
-        // Categorized manifest rows
+        // Categorized manifest rows — keep community scripts grouped in their own Communities section.
         const byCat = new Map<string, Array<readonly [IndicatorRow, number]>>();
         library.forEach((r, i) => {
             if (!matchQuery(r) || !matchTab(r)) return;
             if (firstMatchedIdx === null) firstMatchedIdx = i;
             if (this.selectedLibraryIndex === i) selectedStillVisible = true;
-            const cat = r.category ?? GENERAL;
+            const cat = r.community ? COMMUNITIES_SECTION : (r.category ?? GENERAL);
             const bucket = byCat.get(cat) ?? [];
             bucket.push([r, i] as const);
             byCat.set(cat, bucket);
@@ -866,7 +958,12 @@ export class IndicatorPicker {
         for (const [cat, bucket] of byCat) {
             const title = doc.createElement('div');
             title.className = 'vela-ip-group';
-            title.textContent = cat === GENERAL ? this.t(TEXT.general) : cat;
+            title.textContent =
+                cat === COMMUNITIES_SECTION
+                    ? this.t(TEXT.communities)
+                    : cat === GENERAL
+                      ? this.t(TEXT.general)
+                      : cat;
             this.list.appendChild(title);
             for (const [r, i] of bucket) this.list.appendChild(rowEl(r, { library: i }));
         }
@@ -904,6 +1001,7 @@ export class IndicatorPicker {
         const heroBadge = doc.createElement('span');
         heroBadge.className = 'vela-ip-hero-icon';
         if (row.native) heroBadge.dataset.native = '1';
+        else if (row.community) heroBadge.dataset.community = '1';
         heroBadge.appendChild(iconEl(row.native ? 'indicators' : 'ip-code', doc));
         hero.appendChild(heroBadge);
 
@@ -917,8 +1015,12 @@ export class IndicatorPicker {
         const mainBtn = doc.createElement('button');
         mainBtn.type = 'button';
         mainBtn.className = 'vela-ip-dmainbtn';
-        if (isAdded) mainBtn.append(iconEl('ip-check', doc), doc.createTextNode(this.t(TEXT.addedBtn)));
-        else mainBtn.appendChild(doc.createTextNode(this.t(TEXT.addBtn)));
+        if (isAdded) {
+            mainBtn.dataset.added = '1';
+            mainBtn.append(iconEl('ip-check', doc), doc.createTextNode(this.t(TEXT.addedBtn)));
+        } else {
+            mainBtn.appendChild(doc.createTextNode(this.t(TEXT.addBtn)));
+        }
         mainBtn.addEventListener('click', () => {
             this.opts.onAdd(effectiveIdx);
             this.refresh();
@@ -966,10 +1068,32 @@ export class IndicatorPicker {
             this.detailEl.appendChild(r);
         };
 
-        this.detailEl.append(hero, title, actions, infoHdr);
-        addKv(TEXT.infoSource, row.removable ? this.t(TEXT.myScriptsLabel) : this.t(TEXT.builtInLabel));
+        this.detailEl.append(hero, title, actions);
+        if (row.description) {
+            const desc = doc.createElement('div');
+            desc.className = 'vela-ip-ddesc';
+            desc.textContent = row.description;
+            this.detailEl.appendChild(desc);
+        }
+        this.detailEl.append(infoHdr);
+        addKv(
+            TEXT.infoSource,
+            row.removable
+                ? this.t(TEXT.myScriptsLabel)
+                : row.community
+                  ? this.t(TEXT.communityLabel)
+                  : this.t(TEXT.builtInLabel),
+        );
+        if (row.author) addKv(TEXT.infoAuthor, row.author);
         addKv(TEXT.infoLanguage, this.languageLabel(row));
-        addKv(TEXT.infoCategory, !row.category || row.category === GENERAL ? this.t(TEXT.general) : row.category);
+        addKv(
+            TEXT.infoCategory,
+            row.community
+                ? this.t(TEXT.communities)
+                : !row.category || row.category === GENERAL
+                  ? this.t(TEXT.general)
+                  : row.category,
+        );
         addKv(TEXT.infoStatus, this.t(isAdded ? TEXT.statusActive : TEXT.statusReady));
     }
 }

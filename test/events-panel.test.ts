@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Events right-sidebar panel: sits below News in the sidebar, displays upcoming BTC expiries,
 // FOMC/macro releases, and US stock earnings, filters by scope & category, sorts by time, and parses live Nasdaq earnings.
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 (globalThis as { CSS?: unknown }).CSS ??= { escape: (v: string) => v };
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
@@ -15,22 +15,54 @@ import { registerWatchlistPanel } from '../src/widget/watchlist';
 import { registerPineEditorPanel } from '../src/widget/pine-editor-panel';
 import { registerNewsPanel } from '../src/widget/news';
 import {
+    EVENTS_AI_REFRESH_INTERVAL_MS,
     buildScheduledEvents,
     parseDeribitExpiries,
     parseForexFactoryEvents,
+    parseGeminiEvents,
     parseNasdaqEarnings,
     registerEventsPanel,
     type EconomicEvent,
 } from '../src/widget/events';
 
+function makeMemoryStorage(): Storage {
+    const map = new Map<string, string>();
+    return {
+        get length() {
+            return map.size;
+        },
+        clear() {
+            map.clear();
+        },
+        getItem(k: string) {
+            return map.has(k) ? map.get(k)! : null;
+        },
+        key(index: number) {
+            return [...map.keys()][index] ?? null;
+        },
+        removeItem(k: string) {
+            map.delete(k);
+        },
+        setItem(k: string, v: string) {
+            map.set(k, String(v));
+        },
+    };
+}
+
 beforeAll(() => {
     Element.prototype.animate ??= (() => ({ cancel() {}, finish() {}, addEventListener() {} })) as unknown as Element['animate'];
+});
+
+beforeEach(() => {
+    vi.stubGlobal('localStorage', makeMemoryStorage());
 });
 
 const disposers: Array<() => void> = [];
 afterEach(() => {
     for (const off of disposers.splice(0)) off();
+    vi.useRealTimers();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     document.body.replaceChildren();
     document.head.replaceChildren();
 });
@@ -187,5 +219,88 @@ describe('Right sidebar Events panel', () => {
         expect(tzBtn.textContent).toBe('UTC');
         tzBtn.click();
         expect(tzBtn.textContent).toBe('Local');
+    });
+
+    it('updates events via Gemini AI and schedules automatic refreshes every 6 hours', async () => {
+        expect(EVENTS_AI_REFRESH_INTERVAL_MS).toBe(6 * 60 * 60 * 1000);
+        vi.useFakeTimers();
+        const baseNow = Date.UTC(2026, 11, 6, 12, 0, 0);
+        vi.setSystemTime(baseNow);
+
+        localStorage.setItem('vela-gemini-api-key-v1', 'AIzaEventsKey123');
+        let callCount = 0;
+        const genMock = vi.fn(async ({ now }: { apiKey: string; model: string; now: number }) => {
+            callCount += 1;
+            const iso = new Date(now + callCount * 3_600_000).toISOString();
+            return [
+                '```json',
+                JSON.stringify([
+                    {
+                        title: `AI Catalyst Wave #${callCount}`,
+                        subtitle: 'Gemini live calendar update',
+                        category: 'macro',
+                        impact: 'high',
+                        btc: true,
+                        symbol: 'BTCUSDT',
+                        time: iso,
+                    },
+                ]),
+                '```',
+            ].join('\n');
+        });
+
+        // Standalone parser test too.
+        const parsed = parseGeminiEvents(
+            '```json\n[{"title":"CPI Release","subtitle":"Exp 2.5%","category":"macro","impact":"high","btc":true,"time":"2026-12-08T13:30:00Z"}]\n```',
+            baseNow,
+        );
+        expect(parsed).toHaveLength(1);
+        expect(parsed[0]).toMatchObject({ title: 'CPI Release', category: 'macro', impact: 'high', btc: true });
+
+        disposers.push(
+            registerWatchlistPanel(),
+            registerPineEditorPanel(),
+            registerNewsPanel({ pollIntervalMs: 0, fetchFeed: async () => [] }),
+            registerEventsPanel({
+                fetchEvents: async () => [],
+                generateGeminiEvents: genMock,
+            }),
+        );
+
+        const host = document.createElement('div');
+        document.body.append(host);
+        const ws = new VelaWorkspace(host, {
+            layout: '1',
+            layoutMode: 'desktop',
+            sidebar: true,
+            symbol: 'mock:BTCUSDT',
+            providers: { mock: () => ({ getBars: async () => [] }) },
+        });
+        disposers.push(() => ws.destroy());
+
+        // Let initial mount load run under fake timers.
+        await vi.advanceTimersByTimeAsync(20);
+        expect(genMock).toHaveBeenCalledTimes(1);
+
+        const root = host.querySelector<HTMLElement>('.vela-workspace')!;
+        root.querySelector<HTMLButtonElement>('.vela-sidebar-btn[data-id="events"]')!.click();
+        await vi.advanceTimersByTimeAsync(20);
+
+        // Cache hit within 6 hours -> still 1 Gemini call even after opening panel.
+        expect(genMock).toHaveBeenCalledTimes(1);
+        const panel = root.querySelector<HTMLElement>('.vela-panel-events')!;
+        expect(panel.textContent).toContain('AI Catalyst Wave #1');
+        expect(panel.querySelector('.vela-ev-live')?.textContent).toBe('Gemini AI · 6h sync');
+
+        // Advancing 6 hours automatically triggers Gemini AI update #2.
+        await vi.advanceTimersByTimeAsync(EVENTS_AI_REFRESH_INTERVAL_MS);
+        expect(genMock).toHaveBeenCalledTimes(2);
+        expect(panel.textContent).toContain('AI Catalyst Wave #2');
+
+        // Clicking manual refresh button triggers an immediate Gemini refresh #3.
+        panel.querySelector<HTMLButtonElement>('.vela-ev-refresh')!.click();
+        await vi.advanceTimersByTimeAsync(20);
+        expect(genMock).toHaveBeenCalledTimes(3);
+        expect(panel.textContent).toContain('AI Catalyst Wave #3');
     });
 });

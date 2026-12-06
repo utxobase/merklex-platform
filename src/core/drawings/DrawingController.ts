@@ -724,9 +724,9 @@ export class DrawingController {
                 }
                 break;
             case 'tool-finished':
-                // Most tools are one-shot (revert to the pointer once placed); brush-family tools
-                // always stay armed, and stay-in-drawing-mode keeps every tool armed.
-                if (!this.stayInDrawingMode && i.type !== 'freehand' && i.type !== 'highlighter') this.setTool(null);
+                // Every drawing tool is one-shot (reverts to the pointer once placed),
+                // unless stay-in-drawing-mode keeps tools armed.
+                if (!this.stayInDrawingMode) this.setTool(null);
                 break;
             case 'undo':
                 this.undo();

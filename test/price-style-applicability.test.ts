@@ -97,7 +97,7 @@ describe('which styles can draw a symbol', () => {
     });
 
     it('one value per bar rules out the open/high/low styles and keeps the close-based ones', () => {
-        expect(['candles', 'bars', 'heikinashi'].filter((id) => priceStyleApplies(id, single))).toEqual([]);
+        expect(['candles', 'hollow', 'bars', 'heikinashi'].filter((id) => priceStyleApplies(id, single))).toEqual([]);
         // A close-based built-in needs no rule: any style the rule does not name applies.
         expect(['line', 'area', 'baseline', 'linemarkers', 'stepline', 'columns'].every((id) => priceStyleApplies(id, single))).toBe(true);
         expect(priceStyleApplies('candles', { ohlc: true })).toBe(true);
@@ -295,8 +295,8 @@ describe('workspace — the style picker on a symbol with one value per bar', ()
         expect(cell.requestedPriceStyle).toBe('candles');
         expect(ws.getState().charts[0]!.priceStyle).toBe('candles');
         expect((ws.getState().charts[0]!.rendererConfig as { series: { style: string } }).series.style).toBe('candles');
-        expect(cell.unavailablePriceStyles()).toEqual(['candles', 'bars', 'heikinashi']);
-        expect(['candles', 'bars', 'heikinashi'].map(greyed)).toEqual([true, true, true]);
+        expect(cell.unavailablePriceStyles()).toEqual(['candles', 'hollow', 'bars', 'heikinashi']);
+        expect(['candles', 'hollow', 'bars', 'heikinashi'].map(greyed)).toEqual([true, true, true, true]);
         expect(['line', 'area', 'baseline'].map(greyed)).toEqual([false, false, false]);
         expect(styleRow('candles').title).toBe("Not available for this symbol's data");
         expect(styleRow('linemarkers').hasAttribute('data-checked')).toBe(true); // the style drawn

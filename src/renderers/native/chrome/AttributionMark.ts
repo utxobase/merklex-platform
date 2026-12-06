@@ -24,7 +24,7 @@ const CSS = css`@layer vela.chrome {
     align-items: center;
     /* No gutter: the V is the wordmark's first letter, and the letters' viewBox starts
        where the V's ends, so the kit's own letter spacing comes with them. */
-    gap: 0;
+    gap: 4px;
 }
 .vela-attribution .vela-attr-symbol {
     flex: none;

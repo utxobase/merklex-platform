@@ -116,7 +116,7 @@ const CSS = css`@layer vela.chrome {
 .vela-bar-replay-btn:hover { background: ${t.hover}; color: ${t.fg.bright}; }
 .vela-bar-replay-btn[data-active='1'] { background: ${t.accent}; color: ${t.fg.onFill}; }
 .vela-bar-replay-btn:not(:disabled):active { transform: scale(0.95); }
-.vela-bar-replay-btn .vela-icon, .vela-bar-replay-btn svg { width: 16px; height: 16px; }
+.vela-bar-replay-btn .vela-icon, .vela-bar-replay-btn svg { width: 16px; height: 16px; pointer-events: none; }
 .vela-bar-replay-speed {
     all: unset;
     box-sizing: border-box;
@@ -606,6 +606,8 @@ export class BarReplayBar {
     private pickCleanups: Array<() => void> = [];
     private picking = false;
     private startMenuOpen = false;
+    private speedOpenedByPointer = false;
+    private lastPlayingState: boolean | null = null;
     private currentSpeedMs = 1000;
     private currentSpeedMult = '1';
     private isVisible = false;
@@ -774,6 +776,10 @@ export class BarReplayBar {
         this.speedBtn.setAttribute('aria-label', textOf(deps.i18n, TEXT.speed));
         tip(this.speedBtn, 'vela-replay-speed', TEXT.speed);
 
+        this.speedBtn.addEventListener('pointerdown', () => {
+            this.speedOpenedByPointer = true;
+        });
+
         this.speedMenu = new DropdownMenu({
             trigger: this.speedBtn,
             triggerId: 'vela-replay-speed',
@@ -785,6 +791,15 @@ export class BarReplayBar {
             onSelect: (id) => {
                 const opt = SPEED_OPTIONS.find((s) => s.id === id);
                 if (opt) this.setSpeed(opt.ms, opt.label);
+            },
+            onOpenChange: (open) => {
+                if (!open && this.speedOpenedByPointer) {
+                    this.speedOpenedByPointer = false;
+                    // Drop focus returned to the trigger after pointer selection so Spacebar keeps toggling play/pause.
+                    setTimeout(() => {
+                        if (doc.activeElement === this.speedBtn) this.speedBtn.blur();
+                    }, 0);
+                }
             },
         });
 
@@ -1019,6 +1034,7 @@ export class BarReplayBar {
             if (isTextEntry(target)) return;
 
             if (e.code === 'Space') {
+                if (target instanceof Element && target.closest('[role="menu"], [role="dialog"]')) return;
                 e.preventDefault();
                 e.stopPropagation();
                 if (!e.repeat) this.togglePlay();
@@ -1136,6 +1152,7 @@ export class BarReplayBar {
         this.loadingSubEl.textContent = textOf(this.deps.i18n, TEXT.loadingSub);
         this.tfBadgeEl.textContent = this.readActiveTimeframe();
         for (const fn of this.relabels) fn();
+        this.lastPlayingState = null;
         this.speedMenu.setItems(this.speedItems());
         this.renderWeekdays();
         this.renderCalendarGrid();
@@ -1376,14 +1393,18 @@ export class BarReplayBar {
         const state = this.deps.replay.state;
         const doc = this.el.ownerDocument;
 
-        this.playBtn.replaceChildren(iconEl(state.playing ? 'replay-pause' : 'replay-play', doc));
-        const tipText = textOf(this.deps.i18n, state.playing ? TEXT.pause : TEXT.play);
-        this.playBtn.setAttribute('aria-label', tipText);
-        this.playTip.setContent(tipText);
+        if (state.playing !== this.lastPlayingState) {
+            this.lastPlayingState = state.playing;
+            this.playBtn.replaceChildren(iconEl(state.playing ? 'replay-pause' : 'replay-play', doc));
+            const tipText = textOf(this.deps.i18n, state.playing ? TEXT.pause : TEXT.play);
+            this.playBtn.setAttribute('aria-label', tipText);
+            this.playTip.setContent(tipText);
+        }
         if (state.playing) this.dotEl.dataset.state = 'playing';
         else if (this.picking) this.dotEl.dataset.state = 'picking';
         else delete this.dotEl.dataset.state;
-        this.tfBadgeEl.textContent = this.readActiveTimeframe();
+        const tfText = this.readActiveTimeframe();
+        if (this.tfBadgeEl.textContent !== tfText) this.tfBadgeEl.textContent = tfText;
 
         if (state.cursorTime != null) {
             const d = new Date(state.cursorTime);
@@ -1400,7 +1421,8 @@ export class BarReplayBar {
             this.timeEl.textContent = '';
             this.remainingEl.textContent = '';
         }
-        this.selectDateText.data = textOf(this.deps.i18n, TEXT.selectBarLabel);
+        const selectLabel = textOf(this.deps.i18n, TEXT.selectBarLabel);
+        if (this.selectDateText.data !== selectLabel) this.selectDateText.data = selectLabel;
 
         if (!state.active && this.isVisible && !this.picking) {
             this.onActiveChange?.(false);
