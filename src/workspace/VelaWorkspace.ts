@@ -68,6 +68,8 @@ import { drawingActionsProviderFor, legendActionsProviderFor, legendCalloutsProv
 import { resolveTopbarComposition, topbarHas, TOPBAR_BUILTIN_IDS, type ResolvedTopbarComposition } from '../widget/topbar-composition';
 import { LayoutModeController, type LayoutMode } from '../widget/layout-mode';
 import { DEFAULT_SIDEBAR_EVEN_COLOR, DEFAULT_SIDEBAR_ODD_COLOR, Sidebar, sidebarActions, sidebarControl } from '../widget/sidebar';
+import { BLOOMBERG_SIDEBAR_COLORS, RETRO_SIDEBAR_COLORS, syncTerminalStyleRoot, terminalModeOfThemeId } from '../widget/terminal-modes';
+import { mountChristmasSnowIfRegistered } from '../widget/christmas-snow';
 import { shellDefaults } from '../widget/shell-defaults';
 import { MobileBar } from '../widget/mobile-bar';
 import { TimeframeDrawer } from '../widget/timeframe-drawer';
@@ -222,8 +224,8 @@ const CSS = css`@layer vela.chrome {
    known child is placed explicitly, so one hidden by CSS (the topbar on mobile) never
    shifts the others. */
 .vela-workspace[data-vela-regions] { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-rows: auto auto minmax(0, 1fr) auto auto auto auto; }
-[data-vela-regions] > .vela-ws-tabs { grid-area: 1 / 1 / 2 / -1; }
-[data-vela-regions] > .vela-widget-topbar { grid-area: 2 / 1 / 3 / 3; }
+[data-vela-regions] > .vela-ws-tabs { grid-area: 1 / 1 / 2 / -1; min-width: 0; max-width: 100%; overflow: hidden; }
+[data-vela-regions] > .vela-widget-topbar { grid-area: 2 / 1 / 3 / 3; min-width: 0; max-width: 100%; overflow: hidden; }
 [data-vela-regions] > .vela-ws-toolbar { grid-area: 3 / 1 / 7 / 2; display: flex; min-height: 0; }
 [data-vela-regions] > .vela-ws-main { grid-area: 3 / 2; }
 [data-vela-regions] > .vela-ws-strips { grid-area: 4 / 2; }
@@ -628,6 +630,8 @@ export class VelaWorkspace {
         onDidChange: (cb) => this.events.on('fullscreen:changed', ({ on }) => cb(on)),
     };
     private screenshotKeyOff: (() => void) | null = null;
+    private christmasSnowOff: () => void = () => undefined;
+    private normalTheme: NonNullable<VelaWorkspaceOptions['theme']> = 'dark';
     // ── mobile chrome (same components as the widget shell; CSS keys off data-layout
     // on the root, the drawers build lazily on first open and act on the ACTIVE cell) ──
     /** Writes `data-layout` on the root and pushes mode flips into every cell's renderer. */
@@ -868,6 +872,11 @@ export class VelaWorkspace {
                 onPickDifferentTicker: () => this.symbolPicker.open(),
                 onApplyLayout: (rows, cols) => this.setLayout(layoutForGrid(rows, cols)),
                 onTabsChange: () => this.markStateDirty(),
+                fetchQuote: (ticker) => this.fetchMarqueeQuote(ticker),
+                onSelectTicker: (ticker) => this.active.setSymbol(ticker),
+                onOpenWatchlist: () => {
+                    if (this.dock.list().some((p) => p.id === 'watchlist')) this.dock.toggle('watchlist', true);
+                },
             });
         }
 
@@ -939,6 +948,7 @@ export class VelaWorkspace {
             },
             theme: themeIdOf(opts.theme),
             onThemeChange: (theme) => this.setTheme(theme),
+            onEasterEggChange: (mode) => this.setTheme(mode === 'normal' ? this.normalTheme : mode),
             timeframe: '60',
             timeframes: this.resolvedTimeframes(),
             timeframeFavorites: this.tfFavs,
@@ -1224,6 +1234,11 @@ export class VelaWorkspace {
         this.drawingPill = this.drawingsEnabled ? new DrawingPill(this.gridEl) : null;
 
         hostEl.appendChild(this.root);
+        if (terminalModeOfThemeId(themeIdOf(opts.theme)) === 'normal') {
+            this.normalTheme = opts.theme ?? 'dark';
+        }
+        syncTerminalStyleRoot(this.root, terminalModeOfThemeId(themeIdOf(opts.theme)));
+        this.christmasSnowOff = mountChristmasSnowIfRegistered(this.root);
 
         if (opts.auth) {
             const syncAuthAccount = (account: LoginAccount | null): void => {
@@ -1932,26 +1947,73 @@ export class VelaWorkspace {
         this.bottombar?.setTimezone(this.timezone, active?.exchangeTimezone);
     }
 
+    /** Fetch latest price & 24h change for the tab-bar favorites marquee via registered providers. */
+    private async fetchMarqueeQuote(ticker: string): Promise<{ price: number; changePct: number } | null> {
+        const cell = this.activeId ? this.cellsById.get(this.activeId) : undefined;
+        if (!cell) return null;
+        try {
+            await cell.chart.data.ready();
+            const resolved = cell.chart.data.resolve(ticker);
+            let bars: readonly { open: number; close: number }[] = [];
+            if (resolved) {
+                const provider = cell.chart.data.providerInstance(resolved.provider);
+                if (!provider) return null;
+                bars = await provider.getBars(resolved.ticker, 'D', { limit: 2 });
+            } else if (!ticker.includes(':')) {
+                for (const info of cell.chart.data.providers()) {
+                    const provider = cell.chart.data.providerInstance(info.name);
+                    if (!provider) continue;
+                    try {
+                        const candidate = await provider.getBars(ticker, 'D', { limit: 2 });
+                        if (candidate.length > 0) {
+                            bars = candidate;
+                            break;
+                        }
+                    } catch {
+                        // Try next registered provider.
+                    }
+                }
+            }
+            if (bars.length === 0) return null;
+            const latest = bars[bars.length - 1]!;
+            const prevClose = bars.length >= 2 ? bars[bars.length - 2]!.close : latest.open;
+            const changePct = prevClose !== 0 ? ((latest.close - prevClose) / prevClose) * 100 : 0;
+            return { price: latest.close, changePct };
+        } catch {
+            return null;
+        }
+    }
+
     private resolvedTheme(): VelaTheme {
         return applyThemeContrast(resolveTheme(this.opts.theme), this.themeContrast);
     }
 
     private applyResolvedThemeToShell(): void {
         const t = this.resolvedTheme();
+        const id = themeIdOf(this.opts.theme);
+        const mode = terminalModeOfThemeId(id);
         ensureUIHost(this.root, t); // token re-write re-skins all token-driven chrome in place
-        this.topbar?.setTheme(themeIdOf(this.opts.theme));
+        syncTerminalStyleRoot(this.root, mode);
+        if (mode === 'retro') this.sidebar?.setIconColors(RETRO_SIDEBAR_COLORS);
+        else if (mode === 'bloomberg') this.sidebar?.setIconColors(BLOOMBERG_SIDEBAR_COLORS);
+        else this.sidebar?.setIconColors(this.sidebarColors);
+        this.topbar?.setTheme(id);
         this.drawToolbar?.setTheme(t);
         if (this.attributionMark) applyAttributionMarkTheme(this.attributionMark, t.background);
     }
 
     /**
-     * Swap the workspace theme at runtime — `'dark'`, `'light'`, `'black'`, or a full custom theme,
-     * applied to the shared chrome (topbar, panels, drawing toolbar) and EVERY cell.
+     * Swap the workspace theme at runtime — `'dark'`, `'light'`, `'black'`, `'retro'`,
+     * `'bloomberg'`, or a full custom theme, applied to the shared chrome (topbar, panels,
+     * drawing toolbar) and EVERY cell.
      * Also reached from any cell's chart settings → Canvas → Theme. The choice sticks:
      * cells rebuilt by later layout switches reconstruct with it.
      */
     setTheme(theme: NonNullable<VelaWorkspaceOptions['theme']>): void {
         if (this.destroyed) return;
+        if (terminalModeOfThemeId(themeIdOf(theme)) === 'normal') {
+            this.normalTheme = theme;
+        }
         this.opts.theme = theme;
         const base = resolveTheme(theme);
         this.themeSync = true;
@@ -2268,6 +2330,8 @@ export class VelaWorkspace {
         this.timezoneDrawer?.destroy();
         this.priceScaleDrawer?.destroy();
         this.layoutCtl.destroy();
+        this.christmasSnowOff();
+        syncTerminalStyleRoot(this.root, 'normal');
         this.dock.destroy(); // contributed panels; the two built-ins are ours to drop
         this.sidebar?.destroy();
         this.deleteDrawings?.destroy();
@@ -2830,7 +2894,7 @@ export class VelaWorkspace {
         chart.on('theme:changed', (t) => {
             if (this.themeSync) return;
             const id = chart.themeId;
-            this.setTheme(id === 'black' || id === 'dark' || id === 'light' || registeredThemes().some((r) => r.id === id) ? id : t);
+            this.setTheme(id === 'black' || id === 'dark' || id === 'light' || id === 'retro' || id === 'bloomberg' || registeredThemes().some((r) => r.id === id) ? id : t);
         });
         // Pane collapse/maximize in the ACTIVE cell (double-tap on mobile, API) —
         // keep the mobile bar's maximize stop truthful.

@@ -57,6 +57,8 @@ const TEXT = {
     sections: msg('chart.settings.sections', 'Sections'),
     chartSettings: msg('chart.settings.chartSettings', 'Chart settings'),
     resetDefaults: msg('chart.settings.resetDefaults', 'Reset defaults'),
+    decrease: msg('chart.settings.decrease', 'Decrease {label}'),
+    increase: msg('chart.settings.increase', 'Increase {label}'),
     symbol: msg('chart.settings.symbol', 'Symbol'),
     chartType: msg('chart.settings.chartType', 'Chart type'),
     type: msg('chart.settings.type', 'Type'),
@@ -180,15 +182,16 @@ export type HostSettingsRow =
     | { kind: 'heading'; label: MessageLike; id?: string }
     | { kind: 'toggle'; label: MessageLike; get: () => boolean; set: (v: boolean) => void; id?: string }
     | { kind: 'select'; label: MessageLike; options: readonly SettingsSelectOption[]; get: () => string; set: (v: string) => void; id?: string }
-    | { kind: 'color'; label: MessageLike; get: () => string; set: (v: string) => void; id?: string };
+    | { kind: 'color'; label: MessageLike; get: () => string; set: (v: string) => void; id?: string }
+    | { kind: 'slider'; label: MessageLike; min: number; max: number; step: number; unit?: MessageLike; get: () => number; set: (v: number) => void; id?: string };
 
 /** A host-contributed settings tab (see `RendererControl.setSettingsSections`). */
 export interface HostSettingsSection {
     title: MessageLike;
     rows: readonly HostSettingsRow[];
     /** Tab position: own tab after Symbol (default), end of the rail, or rows INSIDE
-     *  the Symbol tab itself (`'symbol'` — e.g. the widget's watermark toggle). */
-    placement?: 'after-symbol' | 'end' | 'symbol';
+     *  the Symbol or Canvas tab itself (`'symbol'` / `'canvas'`). */
+    placement?: 'after-symbol' | 'end' | 'symbol' | 'canvas';
     /** Stable visibility id (defaults to the title's slug). Row ids scope under it. */
     id?: string;
 }
@@ -214,7 +217,7 @@ const TEXT_STRIP = {
 };
 
 const SD_STYLE_ID = 'vela-settings-controls';
-const SD_STYLE_REV = '6';
+const SD_STYLE_REV = '7';
 
 /**
  * The dialog's surface palette. It follows the STABLE chrome surface (the tokens written on
@@ -250,6 +253,10 @@ ${overlayScrollbarCss('.vela-sd-pane')}
 .vela-sd-close{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:none;color:${t.fg.muted};line-height:0;width:30px;height:30px;border-radius:${t.radius.md};transition:background ${t.dur.fast} ${t.ease},color ${t.dur.fast} ${t.ease},transform ${t.dur.fast} ${t.ease};}
 .vela-sd-close:hover{background:${t.hover};color:${t.fg.bright};}
 .vela-sd-close:active{transform:scale(0.92);}
+.vela-sd-step{width:24px;height:24px;padding:0;flex:none;display:inline-flex;align-items:center;justify-content:center;font-size:${t.fontSize.lg};font-weight:600;line-height:1;color:${t.fg};background:${t.surface.sunken};border:1px solid ${t.border};border-radius:${t.radius.sm};cursor:pointer;font-family:inherit;transition:background ${t.dur.fast} ${t.ease},border-color ${t.dur.fast} ${t.ease},color ${t.dur.fast} ${t.ease},transform ${t.dur.fast} ${t.ease};}
+.vela-sd-step:disabled{opacity:0.35;cursor:default;}
+.vela-sd-step:hover:not(:disabled){background:${t.hover};border-color:${t.border.strong};color:${t.fg.bright};}
+.vela-sd-step:active:not(:disabled){transform:scale(0.92);}
 /* Rows/blocks gated away by chart-type conditions, TOC filters, or the instance strip.
    !important: the pane grid rewrites inline display ('contents') AFTER the initial
    visibility pass, so a class must win. */
@@ -763,7 +770,7 @@ export class SettingsDialog {
         body.append(sid(this.selectRowLabeled(TEXT.timeZone, normalizeTimezone(config.timeScale.timezone), this.timezoneOptions(config.timeScale.timezone), (v) => this.emit({ timeScale: { timezone: v } })), 'symbol.timezone'));
 
         // ══ HOST SECTIONS — tabs contributed by the embedding app (widget Status line…) ══
-        const renderHostSections = (placement: 'after-symbol' | 'end' | 'symbol'): void => {
+        const renderHostSections = (placement: 'after-symbol' | 'end' | 'symbol' | 'canvas'): void => {
             for (const hs of this.hostSections) {
                 if ((hs.placement ?? 'after-symbol') !== placement) continue;
                 // The visibility policy filters at the DESCRIPTOR level: a hidden
@@ -773,13 +780,32 @@ export class SettingsDialog {
                 if (settingsIdHidden(scope, this.hiddenSettings)) continue;
                 const rows = filterHiddenHostRows(hs.rows, scope, this.hiddenSettings);
                 if (rows.length === 0) continue;
-                // 'symbol' inlines rows into the CURRENT pane (a section title, no tab).
-                body.append(placement === 'symbol' ? this.sectionTitle(hs.title) : this.section(hs.title));
+                // 'symbol'/'canvas' inline rows into the CURRENT pane (a section title, no tab).
+                body.append(placement === 'symbol' || placement === 'canvas' ? this.sectionTitle(hs.title) : this.section(hs.title));
                 for (const hr of rows) {
                     if (hr.kind === 'heading') body.append(this.sectionTitle(hr.label));
                     else if (hr.kind === 'toggle') body.append(this.boolRow(hr.label, hr.get(), (v) => hr.set(v)));
                     else if (hr.kind === 'color') body.append(this.colorRow(hr.label, hr.get(), (v) => hr.set(v)));
-                    else body.append(this.selectRowLabeled(hr.label, hr.get(), normalizeSelectOptions(hr.options), (v) => hr.set(v)));
+                    else if (hr.kind === 'slider') {
+                        body.append(
+                            this.sliderRow(
+                                hr.label,
+                                hr.get(),
+                                hr.min,
+                                hr.max,
+                                hr.step,
+                                (v) => {
+                                    this.suppressRebuild = true;
+                                    try {
+                                        hr.set(v);
+                                    } finally {
+                                        this.suppressRebuild = false;
+                                    }
+                                },
+                                hr.unit ?? '%',
+                            ),
+                        );
+                    } else body.append(this.selectRowLabeled(hr.label, hr.get(), normalizeSelectOptions(hr.options), (v) => hr.set(v)));
                 }
             }
         };
@@ -876,6 +902,7 @@ export class SettingsDialog {
                 }), 'canvas.theme.contrast'));
             }
         }
+        renderHostSections('canvas');
 
         // ══ EVENTS — timeline-mark group visibility, a tab of its own (present only while marks name groups) ══
         if (this.markGroups.length > 0) {
@@ -1584,30 +1611,77 @@ export class SettingsDialog {
         return this.rowWith(label, controls);
     }
 
-    /** Horizontal range slider + live percentage readout for continuous theme contrast tuning. */
-    private sliderRow(label: MessageLike, value: number, min: number, max: number, step: number, onChange: (v: number) => void): HTMLElement {
+    /** Horizontal range slider with `-` / `+` step buttons and formatted unit readout. */
+    private sliderRow(label: MessageLike, value: number, min: number, max: number, step: number, onChange: (v: number) => void, unit: MessageLike = '%'): HTMLElement {
+        const labelText = this.t(label);
+        const unitText = this.t(unit);
         const wrap = document.createElement('div');
-        wrap.style.cssText = 'display:flex;align-items:center;gap:10px;width:100%;max-width:190px;';
+        wrap.className = 'vela-sd-slider-wrap';
+        wrap.style.cssText = 'display:flex;align-items:center;gap:6px;width:248px;max-width:100%;';
+
+        let currentVal = Math.min(max, Math.max(min, value));
         const readout = document.createElement('span');
-        readout.textContent = `${value}%`;
-        readout.style.cssText = 'color:var(--vela-fg-muted);font-size:12px;font-variant-numeric:tabular-nums;min-width:34px;text-align:end;flex:none;';
+        readout.className = 'vela-sd-slider-readout';
+        readout.textContent = `${currentVal}${unitText}`;
+        readout.style.cssText = 'color:var(--vela-fg-muted);font-size:12px;font-variant-numeric:tabular-nums;min-width:44px;text-align:end;flex:none;';
+
+        const decBtn = document.createElement('button');
+        decBtn.type = 'button';
+        decBtn.className = 'vela-sd-step';
+        decBtn.dataset.stepDir = 'dec';
+        decBtn.textContent = '−';
+        const decLabel = this.t(TEXT.decrease, { label: labelText });
+        decBtn.title = decLabel;
+        decBtn.setAttribute('aria-label', decLabel);
+
+        const incBtn = document.createElement('button');
+        incBtn.type = 'button';
+        incBtn.className = 'vela-sd-step';
+        incBtn.dataset.stepDir = 'inc';
+        incBtn.textContent = '+';
+        const incLabel = this.t(TEXT.increase, { label: labelText });
+        incBtn.title = incLabel;
+        incBtn.setAttribute('aria-label', incLabel);
+
+        const syncUi = (v: number): void => {
+            currentVal = v;
+            readout.textContent = `${v}${unitText}`;
+            decBtn.disabled = v <= min;
+            incBtn.disabled = v >= max;
+        };
+
         const handle = createSlider({
-            defaultValue: value,
+            defaultValue: currentVal,
             min,
             max,
             step,
-            label: this.t(label),
+            label: labelText,
             onValueChange: (v) => {
-                readout.textContent = `${v}%`;
+                syncUi(v);
                 onChange(v);
             },
             onValueCommit: (v) => {
-                readout.textContent = `${v}%`;
+                syncUi(v);
                 onChange(v);
             },
         });
-        handle.el.style.flex = '1 1 auto';
-        wrap.append(handle.el, readout);
+        handle.el.style.flex = '1 1 100px';
+        handle.el.style.minWidth = '100px';
+
+        const applyStep = (dir: -1 | 1): void => {
+            const raw = currentVal + dir * step;
+            const rounded = Math.round(raw * 1000) / 1000;
+            const next = Math.min(max, Math.max(min, rounded));
+            if (next === currentVal) return;
+            syncUi(next);
+            handle.setValue(next);
+            onChange(next);
+        };
+        decBtn.addEventListener('click', () => applyStep(-1));
+        incBtn.addEventListener('click', () => applyStep(1));
+        syncUi(currentVal);
+
+        wrap.append(decBtn, handle.el, incBtn, readout);
         return this.rowWith(label, [wrap]);
     }
 

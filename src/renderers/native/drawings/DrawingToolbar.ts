@@ -10,6 +10,7 @@ import { msg } from '../../../core/i18n/message';
 import { textOf, upperCase } from '../../../core/i18n/text';
 import type { MessageLike, Translator } from '../../../core/i18n/types';
 import { attachToolbarDrag } from '../../../ui/dragReorder';
+import { attachDockMagnify, type DockMagnifyHandle } from '../../../ui/dockMagnify';
 import { css } from '@luxalgo/vela-ui/css';
 import { t } from '@luxalgo/vela-ui/t';
 
@@ -159,6 +160,7 @@ export class DrawingToolbar {
     private tipDisposers: Array<() => void> = [];
     private customOrder: string[] | null = readDtbOrder();
     private readonly disposeDrag: () => void;
+    private readonly dockMag: DockMagnifyHandle;
 
     /** Explicit border override from options; `null` follows the live theme's border. */
     private readonly borderOverride: string | null;
@@ -208,6 +210,15 @@ export class DrawingToolbar {
                 writeDtbOrder(nextIds);
                 this.rebuild();
             },
+        });
+        this.dockMag = attachDockMagnify(this.root, {
+            axis: 'y',
+            items: () => [...this.root.querySelectorAll<HTMLElement>('.vela-dtb-btn, .vela-dtb-cell')].filter((el) => !el.hidden && el.style.display !== 'none'),
+            targetOf: (el) => el.querySelector<SVGElement>('.vela-dtb-hit svg') ?? el.querySelector<HTMLElement>('.vela-dtb-hit') ?? el,
+            intensity: 1,
+            origin: 'center center',
+            nudgePx: 1,
+            nudgeAxis: 'x',
         });
     }
 
@@ -315,6 +326,7 @@ export class DrawingToolbar {
     }
 
     destroy(): void {
+        this.dockMag.destroy();
         this.disposeDrag();
         this.closeFlyout();
         for (const { exit } of [...this.exitingFlyouts.values()]) exit.finish();
@@ -405,6 +417,7 @@ export class DrawingToolbar {
         this.paintFavBarBtn();
         this.paintCollapse();
         this.highlight();
+        this.dockMag?.sync();
     }
 
     private mergeOrder(defaultOrder: readonly string[]): string[] {
@@ -1247,6 +1260,7 @@ function ensureStyles(): void {
 .vela-dtb-cell[data-active='1'] .vela-dtb-icon{color:${t.fg.bright};}
 .vela-dtb-cell[data-active='1'] .vela-dtb-icon .vela-dtb-hit{background:${t.active};}
 .vela-dtb-btn[data-dragging='1'],.vela-dtb-cell[data-dragging='1']{cursor:grabbing;background:${t.surface.elev};color:${t.fg.bright};border-radius:${t.radius.md};box-shadow:${t.shadow.dialog};transition:none;}
+.vela-dtb-hit[data-dock-mag='1']{transition:background ${t.dur.fast} ${t.ease},color ${t.dur.fast} ${t.ease};}
 .vela-dtb-arrow{position:absolute;inset-inline-end:1px;top:50%;transform:translateY(-50%);display:flex;align-items:center;justify-content:center;background:transparent;border:none;color:inherit;cursor:pointer;padding:0;opacity:0;pointer-events:none;transition:opacity ${t.dur.fast} ease,color ${t.dur.fast} ease;}
 .vela-dtb-cell:hover .vela-dtb-arrow,.vela-dtb-icon:hover~.vela-dtb-arrow,.vela-dtb-cell.vela-open .vela-dtb-arrow{opacity:1;pointer-events:auto;}
 .vela-dtb-arrow:hover{color:${t.fg.bright};}
@@ -1256,10 +1270,10 @@ function ensureStyles(): void {
 .vela-dtb-collapse{margin-top:auto;}
 .vela-dtb[data-collapsed='1']>*:not(.vela-dtb-collapse){display:none;}
 .vela-dtb[data-collapsed='1'] .vela-dtb-collapse .vela-dtb-hit{width:14px;}
-.vela-dtb-flyout{animation:vela-dtb-flyout-in ${t.dur.fast} ${t.ease};}
-.vela-dtb-flyout[data-closing]{animation:vela-dtb-flyout-out ${t.dur.fast} ease forwards;}
-@keyframes vela-dtb-flyout-in{from{opacity:0;transform:translateX(-6px) scale(0.97);}to{opacity:1;transform:translateX(0) scale(1);}}
-@keyframes vela-dtb-flyout-out{from{opacity:1;transform:scale(1);}to{opacity:0;transform:scale(0.97);}}
+.vela-dtb-flyout{transform-origin:left center;will-change:transform,opacity;animation:vela-dtb-flyout-in ${t.dur.fast} ${t.ease};}
+.vela-dtb-flyout[data-closing]{animation:vela-dtb-flyout-out calc(${t.dur.med} * 1.1) cubic-bezier(0.4,0,0.2,1) forwards;}
+@keyframes vela-dtb-flyout-in{from{opacity:0;transform:translate3d(-6px,0,0) scale(0.97);}to{opacity:1;transform:translate3d(0,0,0) scale(1);}}
+@keyframes vela-dtb-flyout-out{from{opacity:1;transform:perspective(700px) translate3d(0,0,0) rotateY(0deg) scale(1,1);}to{opacity:0;transform:perspective(700px) translate3d(-18%,0,0) rotateY(16deg) scale(0.68,0.56);}}
 .vela-dtb-item{background:transparent;border:none;transition:background ${t.dur.fast} ${t.ease},transform ${t.dur.fast} ${t.ease};}
 .vela-dtb-item:hover{background:${t.hover.strong};}
 .vela-dtb-item:active{transform:scale(0.98);}
@@ -1274,10 +1288,10 @@ function ensureStyles(): void {
 .vela-dtb-star:hover{opacity:1 !important;background:${t.hover.strong};}
 .vela-dtb-star.vela-fav{opacity:.95;color:${t.highlight};}
 .vela-dtb-fav-toggle[data-active='1']{color:${t.highlight};}
-.vela-dtb-favbar{position:fixed;display:inline-flex;align-items:center;gap:${t.space[1]};padding:${t.space[1]} ${t.space[2]};border-radius:${t.radius.lg};background:${t.surface};border:1px solid ${t.border.strong};box-shadow:${t.shadow.dialog};color:${t.fg};cursor:grab;touch-action:none;pointer-events:auto;user-select:none;animation:vela-dtb-favbar-in ${t.dur.med} ${t.ease};}
-.vela-dtb-favbar[data-closing]{animation:vela-dtb-favbar-out ${t.dur.fast} ease forwards;}
-@keyframes vela-dtb-favbar-in{from{opacity:0;transform:translateY(-4px) scale(0.96);}to{opacity:1;transform:translateY(0) scale(1);}}
-@keyframes vela-dtb-favbar-out{from{opacity:1;transform:scale(1);}to{opacity:0;transform:scale(0.96);}}
+.vela-dtb-favbar{transform-origin:center bottom;will-change:transform,opacity;position:fixed;display:inline-flex;align-items:center;gap:${t.space[1]};padding:${t.space[1]} ${t.space[2]};border-radius:${t.radius.lg};background:${t.surface};border:1px solid ${t.border.strong};box-shadow:${t.shadow.dialog};color:${t.fg};cursor:grab;touch-action:none;pointer-events:auto;user-select:none;animation:vela-dtb-favbar-in ${t.dur.med} ${t.ease};}
+.vela-dtb-favbar[data-closing]{animation:vela-dtb-favbar-out calc(${t.dur.med} * 1.1) cubic-bezier(0.4,0,0.2,1) forwards;}
+@keyframes vela-dtb-favbar-in{from{opacity:0;transform:translate3d(0,-4px,0) scale(0.96);}to{opacity:1;transform:translate3d(0,0,0) scale(1);}}
+@keyframes vela-dtb-favbar-out{from{opacity:1;transform:perspective(700px) translate3d(0,0,0) rotateX(0deg) scale(1,1);}to{opacity:0;transform:perspective(700px) translate3d(0,20%,0) rotateX(14deg) scale(0.6,0.45);}}
 .vela-dtb-favbar-handle{display:inline-flex;align-items:center;justify-content:center;width:16px;height:38px;color:${t.fg.muted};cursor:grab;touch-action:none;flex:none;transition:color ${t.dur.fast} ${t.ease};}
 .vela-dtb-favbar-handle:hover{color:${t.fg.bright};}
 .vela-dtb-favbar-handle:active{cursor:grabbing;}

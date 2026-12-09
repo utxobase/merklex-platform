@@ -19,6 +19,79 @@ export const BLACK_THEME: VelaTheme = {
     fontFamily: DARK_CHART.fontFamily,
 };
 
+/** 1980s phosphor CRT retro trading terminal theme (`theme: 'retro'`). */
+export const RETRO_THEME: VelaTheme = {
+    background: '#040b06', // palette-exempt: 1980s CRT phosphor cavity background
+    textColor: '#38ff6c', // palette-exempt: 1980s P39 phosphor green ink
+    gridColor: '#1b5e2e', // palette-exempt: 1980s CRT phosphor matrix grid
+    borderColor: '#38ff6c', // palette-exempt: 1980s CRT green frame border
+    upColor: '#38ff6c', // palette-exempt: 1980s phosphor green bullish candle
+    downColor: '#ff3c82', // palette-exempt: 1980s arcade magenta bearish candle
+    fontFamily: "'IBM Plex Mono', 'Courier New', ui-monospace, monospace",
+    terminalStyle: 'retro',
+    ui: {
+        accent: '#00e5ff', // palette-exempt: 1980s CRT electric cyan accent
+        radius: 'none',
+        font: "'IBM Plex Mono', 'Courier New', ui-monospace, monospace",
+        tokens: {
+            'dur-fast': '40ms',
+            'dur-med': '90ms',
+            fg: '#4dff82', // palette-exempt: 1980s phosphor body text
+            'fg-bright': '#9effb8', // palette-exempt: 1980s phosphor highlight ink
+            'fg-muted': '#249e48', // palette-exempt: 1980s phosphor muted label
+            'fg-faint': '#14662c', // palette-exempt: 1980s phosphor faint label
+            'surface-elev': '#07140b', // palette-exempt: 1980s CRT elevated panel surface
+            'surface-overlay': '#08180d', // palette-exempt: 1980s CRT overlay surface
+            'surface-sunken': '#020704', // palette-exempt: 1980s CRT recessed field surface
+            'border-strong': '#2ab550', // palette-exempt: 1980s CRT strong rule
+            hover: 'rgba(56, 255, 108, 0.11)',
+            'hover-strong': 'rgba(56, 255, 108, 0.22)',
+            active: 'rgba(0, 229, 255, 0.20)',
+            'selected-bg': '#38ff6c', // palette-exempt: 1980s CRT inverse green chip
+            'selected-fg': '#030904', // palette-exempt: 1980s CRT inverse dark text
+            'fg-on-fill': '#030904', // palette-exempt: dark phosphor contrast on bright accent
+            highlight: '#ffea00', // palette-exempt: 1980s CRT yellow ticker highlight
+            shadow: '2px 2px 0 rgba(0, 229, 255, 0.28), inset 1px 1px 0 rgba(56, 255, 108, 0.35)', // palette-exempt: 1980s CRT pixel window bevel
+        },
+    },
+};
+
+/** High-density amber-on-black institutional terminal theme (`theme: 'bloomberg'`). */
+export const BLOOMBERG_THEME: VelaTheme = {
+    background: '#000000',
+    textColor: '#ffb000', // palette-exempt: institutional bright amber terminal ink
+    gridColor: '#52380c', // palette-exempt: legible amber matrix gridline
+    borderColor: '#ff9e1b', // palette-exempt: institutional amber axis frame border
+    upColor: '#00e676', // palette-exempt: terminal bright emerald positive tick
+    downColor: '#ff3b30', // palette-exempt: terminal crimson negative tick
+    fontFamily: "'Consolas', 'IBM Plex Mono', 'SF Mono', ui-monospace, monospace",
+    terminalStyle: 'bloomberg',
+    ui: {
+        accent: '#ff9e1b', // palette-exempt: institutional amber primary accent
+        radius: 'none',
+        font: "'Consolas', 'IBM Plex Mono', 'SF Mono', ui-monospace, monospace",
+        tokens: {
+            'dur-fast': '0ms',
+            'dur-med': '45ms',
+            fg: '#ffa726', // palette-exempt: institutional amber body text
+            'fg-bright': '#ffd180', // palette-exempt: institutional bright amber ink
+            'fg-muted': '#b87314', // palette-exempt: muted ochre terminal label
+            'fg-faint': '#6e4308', // palette-exempt: dim amber grid caption
+            'surface-elev': '#090a0d', // palette-exempt: dense terminal panel surface
+            'surface-overlay': '#0d0e12', // palette-exempt: dense terminal popup surface
+            'surface-sunken': '#020203', // palette-exempt: sunken amber command input surface
+            'border-strong': '#ff8f00', // palette-exempt: high-contrast amber divider
+            hover: 'rgba(255, 158, 27, 0.12)',
+            'hover-strong': 'rgba(255, 158, 27, 0.22)',
+            active: 'rgba(255, 158, 27, 0.20)',
+            'selected-bg': '#ff9e1b', // palette-exempt: active amber key fill
+            'selected-fg': '#000000',
+            'fg-on-fill': '#000000',
+            highlight: '#38bdf8', // palette-exempt: institutional blue key highlight
+        },
+    },
+};
+
 /** A theme offered by id, next to Dark and Light, in the chart settings' theme choice. */
 export interface RegisteredTheme {
     id: string;
@@ -52,6 +125,8 @@ export function resolveTheme(theme?: ThemeId | VelaTheme | UiTheme): VelaTheme {
     if (!theme || theme === 'dark') return DARK_THEME;
     if (theme === 'light') return LIGHT_THEME;
     if (theme === 'black') return BLACK_THEME;
+    if (theme === 'retro') return RETRO_THEME;
+    if (theme === 'bloomberg') return BLOOMBERG_THEME;
     if (typeof theme === 'string') {
         const entry = registry.get(theme);
         return entry ? resolveTheme(entry.theme) : DARK_THEME;
@@ -64,7 +139,7 @@ export function resolveTheme(theme?: ThemeId | VelaTheme | UiTheme): VelaTheme {
     return theme;
 }
 
-const themeKey = (t: VelaTheme) => JSON.stringify([t.background, t.textColor, t.gridColor, t.borderColor, t.upColor, t.downColor, t.fontFamily, t.ui ?? null]);
+const themeKey = (t: VelaTheme) => JSON.stringify([t.background, t.textColor, t.gridColor, t.borderColor, t.upColor, t.downColor, t.fontFamily, t.terminalStyle ?? null, t.ui ?? null]);
 
 /** The id of the registered theme a chart theme is, if any. */
 export function registeredThemeIdOf(theme: VelaTheme): string | null {
@@ -175,6 +250,8 @@ export function themeIdOf(theme?: ThemeId | VelaTheme | UiTheme): ThemeId {
     const t = resolveTheme(theme);
     const reg = registeredThemeIdOf(t);
     if (reg) return reg;
+    if (themesEqual(t, RETRO_THEME)) return 'retro';
+    if (themesEqual(t, BLOOMBERG_THEME)) return 'bloomberg';
     if (t.background.trim().toLowerCase() === BLACK_THEME.background) return 'black';
     return isDarkColor(t.background) ? 'dark' : 'light';
 }

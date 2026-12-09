@@ -13,7 +13,9 @@ import type { MessageArgs, MessageLike, Translator } from '../core/i18n/types';
 import { parseSymbol } from '../data/ProviderRegistry';
 import { sanitizeState, type WorkspaceState } from '../state/document';
 import { injectChromeStyles } from '../ui/chromeStyles';
+import { attachDockMagnify, type DockMagnifyHandle } from '../ui/dockMagnify';
 import { ensureLayout, layoutShape } from '../workspace/layouts';
+import { listWatchlistFavoriteTickers, WATCHLIST_CHANGE_EVENT } from './watchlist';
 
 const STYLE_ID = 'vela-workspace-tabs';
 
@@ -22,25 +24,28 @@ const CSS = css`@layer vela.chrome {
 .vela-ws-tabs {
     display: flex;
     align-items: flex-end;
-    gap: 3px;
+    gap: 6px;
     height: 36px;
     padding: 4px 10px 0;
     background: ${t.surface.sunken};
     border-bottom: 1px solid ${t.border.soft};
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
+    overflow: hidden;
     flex: none;
     user-select: none;
 }
-.vela-ws-tabs::-webkit-scrollbar { display: none; }
 [data-layout='mobile'] .vela-ws-tabs { display: none; }
 .vela-wt-list {
     display: flex;
     align-items: flex-end;
     gap: 3px;
+    flex: 0 1 auto;
     min-width: 0;
+    max-width: 68%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
 }
+.vela-wt-list::-webkit-scrollbar { display: none; }
 .vela-wt-tab {
     box-sizing: border-box;
     position: relative;
@@ -150,6 +155,92 @@ const CSS = css`@layer vela.chrome {
 .vela-wt-add:focus-visible, .vela-wt-tab:focus-visible { outline: 2px solid ${t.focus}; outline-offset: -2px; }
 .vela-wt-add .vela-icon, .vela-wt-add svg { width: 14px; height: 14px; }
 
+.vela-wt-marquee {
+    position: relative;
+    flex: 1 1 100px;
+    min-width: 0;
+    height: 34px;
+    margin-bottom: 1px;
+    margin-inline-start: 4px;
+    display: flex;
+    align-items: center;
+    overflow: hidden;
+    border-inline-start: 1px solid ${t.border.soft};
+    padding-inline-start: 8px;
+}
+.vela-wt-marquee[data-compact='1'] {
+    padding-inline-start: 4px;
+}
+.vela-wt-marquee-track {
+    display: flex;
+    align-items: center;
+    width: max-content;
+    animation-name: vela-wt-marquee-scroll;
+    animation-duration: var(--_vela-marquee-dur);
+    animation-timing-function: linear;
+    animation-iteration-count: infinite;
+    will-change: transform;
+}
+.vela-wt-marquee:hover .vela-wt-marquee-track {
+    animation-play-state: paused;
+}
+@keyframes vela-wt-marquee-scroll {
+    from { transform: translateX(0); }
+    to { transform: translateX(-50%); }
+}
+.vela-wt-marquee-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-inline-end: 14px;
+}
+.vela-wt-marquee-chip {
+    all: unset;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: ${t.radius.sm};
+    background: ${t.surface.elev};
+    border: 1px solid ${t.border};
+    color: ${t.fg};
+    font-family: ${t.font};
+    font-size: ${t.fontSize.sm};
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: pointer;
+    flex: none;
+    transition:
+        background ${t.dur.fast} ${t.ease},
+        border-color ${t.dur.fast} ${t.ease};
+}
+.vela-wt-marquee-chip:hover { background: ${t.hover}; border-color: ${t.border.strong}; }
+.vela-wt-mc-sym { font-weight: 700; color: ${t.fg.bright}; }
+.vela-wt-mc-price { color: ${t.fg}; }
+.vela-wt-mc-pct { font-weight: 600; }
+.vela-wt-mc-pct[data-dir='up'] { color: ${t.up}; }
+.vela-wt-mc-pct[data-dir='down'] { color: ${t.down}; }
+.vela-wt-marquee-empty {
+    all: unset;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: ${t.radius.sm};
+    color: ${t.fg.muted};
+    font-size: ${t.fontSize.sm};
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+}
+.vela-wt-marquee-empty:hover { color: ${t.fg.bright}; background: ${t.hover}; }
+.vela-wt-marquee-empty .vela-icon { font-size: 12px; width: 12px; height: 12px; flex: none; }
+
 .vela-wt-popover {
     width: 292px;
     max-width: calc(100vw - 24px);
@@ -238,6 +329,8 @@ const TEXT = {
     setupLayoutLabel: msg('workspace.tabs.layoutLabel', 'Grid layout'),
     close: msg('workspace.tabs.close', 'Close'),
     fallbackTitle: msg('workspace.tabs.fallbackTitle', 'Untitled layout'),
+    marqueeEmpty: msg('workspace.tabs.marqueeEmpty', 'Star favorites in Watchlist for live ticker'),
+    marqueeLabel: msg('workspace.tabs.marqueeLabel', 'Favorited coins ticker'),
 };
 
 export interface WorkspaceTabEntry {
@@ -261,6 +354,12 @@ export interface WorkspaceTabsOptions {
     onPickDifferentTicker: () => void;
     onApplyLayout: (rows: number, cols: number) => void;
     onTabsChange?: () => void;
+    /** Optional quote fetcher powering the favorited crypto marquee beside `+`. */
+    fetchQuote?: (ticker: string) => Promise<{ price: number; changePct: number } | null>;
+    /** Optional callback when a marquee coin pill is clicked to switch charts. */
+    onSelectTicker?: (ticker: string) => void;
+    /** Optional callback when the empty marquee hint is clicked to open Watchlist. */
+    onOpenWatchlist?: () => void;
 }
 
 function layoutBadgeText(layoutId: string, monoLayout: boolean): string | undefined {
@@ -316,6 +415,18 @@ export class WorkspaceTabs {
     private readonly doc: Document;
     private readonly listEl: HTMLElement;
     private readonly addBtn: HTMLButtonElement;
+    private readonly marqueeEl: HTMLElement;
+    private readonly marqueeQuotes = new Map<string, { price: number; changePct: number }>();
+    private marqueeTickers: string[] = [];
+    private marqueeRo: ResizeObserver | null = null;
+    private marqueePollTimer: ReturnType<typeof setInterval> | null = null;
+    private readonly marqueeDockMag: DockMagnifyHandle;
+    private readonly onWatchlistEvent = (): void => {
+        this.refreshMarqueeTickers(true);
+    };
+    private readonly onStorageEvent = (e: StorageEvent): void => {
+        if (e.key === null || e.key === 'vela-watchlist') this.refreshMarqueeTickers(true);
+    };
     private i18n?: Translator;
     private tabs: WorkspaceTabEntry[] = [];
     private activeTabId = 'tab-1';
@@ -345,8 +456,34 @@ export class WorkspaceTabs {
         this.addBtn.appendChild(iconEl('plus', this.doc));
         this.addBtn.addEventListener('click', () => this.openNewTab());
 
-        this.el.append(this.listEl, this.addBtn);
+        this.marqueeEl = this.doc.createElement('div');
+        this.marqueeEl.className = 'vela-wt-marquee';
+        this.marqueeEl.setAttribute('role', 'region');
+        this.marqueeEl.setAttribute('aria-label', this.t(TEXT.marqueeLabel));
+        this.marqueeDockMag = attachDockMagnify(this.marqueeEl, {
+            axis: 'x',
+            items: () => [...this.marqueeEl.querySelectorAll<HTMLElement>('.vela-wt-marquee-chip')],
+            intensity: 0.72,
+            origin: 'center center',
+            nudgePx: -2,
+            nudgeAxis: 'y',
+        });
+
+        this.el.append(this.listEl, this.addBtn, this.marqueeEl);
         opts.host.appendChild(this.el);
+
+        const win = this.doc.defaultView;
+        win?.addEventListener(WATCHLIST_CHANGE_EVENT, this.onWatchlistEvent);
+        win?.addEventListener('storage', this.onStorageEvent);
+        if (typeof ResizeObserver !== 'undefined') {
+            this.marqueeRo = new ResizeObserver(() => this.syncMarqueeSize());
+            this.marqueeRo.observe(this.el);
+            this.marqueeRo.observe(this.marqueeEl);
+        }
+        this.refreshMarqueeTickers(true);
+        if (opts.fetchQuote) {
+            this.marqueePollTimer = setInterval(() => void this.fetchMarqueeQuotes(), 10_000);
+        }
     }
 
     init(initialState: WorkspaceState, persisted?: unknown): void {
@@ -490,10 +627,22 @@ export class WorkspaceTabs {
         this.el.setAttribute('aria-label', this.t(TEXT.tablistLabel));
         this.addBtn.title = this.t(TEXT.newTab);
         this.addBtn.setAttribute('aria-label', this.t(TEXT.newTab));
+        this.marqueeEl.setAttribute('aria-label', this.t(TEXT.marqueeLabel));
         this.render();
+        this.renderMarquee();
     }
 
     destroy(): void {
+        this.marqueeDockMag.destroy();
+        const win = this.doc.defaultView;
+        win?.removeEventListener(WATCHLIST_CHANGE_EVENT, this.onWatchlistEvent);
+        win?.removeEventListener('storage', this.onStorageEvent);
+        this.marqueeRo?.disconnect();
+        this.marqueeRo = null;
+        if (this.marqueePollTimer) {
+            clearInterval(this.marqueePollTimer);
+            this.marqueePollTimer = null;
+        }
         this.closeSetupPopover();
         this.el.remove();
     }
@@ -690,5 +839,104 @@ export class WorkspaceTabs {
 
             this.listEl.appendChild(el);
         }
+        this.syncMarqueeSize();
     }
+
+    /** Refresh favorited ticker list from Watchlist storage and optionally fetch fresh quotes. */
+    refreshMarqueeTickers(fetchNow = false): void {
+        this.marqueeTickers = listWatchlistFavoriteTickers();
+        this.renderMarquee();
+        if (fetchNow) void this.fetchMarqueeQuotes();
+    }
+
+    private syncMarqueeSize(): void {
+        const w = this.marqueeEl.getBoundingClientRect?.().width ?? 0;
+        if (w > 0 && w < 140) this.marqueeEl.dataset.compact = '1';
+        else delete this.marqueeEl.dataset.compact;
+    }
+
+    private async fetchMarqueeQuotes(): Promise<void> {
+        if (!this.opts.fetchQuote || this.marqueeTickers.length === 0) return;
+        let changed = false;
+        await Promise.all(
+            this.marqueeTickers.map(async (ticker) => {
+                try {
+                    const q = await this.opts.fetchQuote!(ticker);
+                    if (q) {
+                        this.marqueeQuotes.set(ticker, q);
+                        changed = true;
+                    }
+                } catch {
+                    /* ignore unavailable quote */
+                }
+            }),
+        );
+        if (changed) this.renderMarquee();
+    }
+
+    private renderMarquee(): void {
+        this.marqueeEl.replaceChildren();
+        if (this.marqueeTickers.length === 0) {
+            const hint = this.doc.createElement('button');
+            hint.type = 'button';
+            hint.className = 'vela-wt-marquee-empty';
+            hint.append(iconEl('star-outline', this.doc), this.doc.createTextNode(this.t(TEXT.marqueeEmpty)));
+            hint.addEventListener('click', () => this.opts.onOpenWatchlist?.());
+            this.marqueeEl.appendChild(hint);
+            return;
+        }
+
+        const track = this.doc.createElement('div');
+        track.className = 'vela-wt-marquee-track';
+        const durSec = Math.max(14, Math.min(48, this.marqueeTickers.length * 4.5));
+        track.style.setProperty('--_vela-marquee-dur', `${durSec}s`);
+
+        const buildGroup = (clone: boolean): HTMLElement => {
+            const group = this.doc.createElement('div');
+            group.className = 'vela-wt-marquee-group';
+            if (clone) group.setAttribute('aria-hidden', 'true');
+            for (const ticker of this.marqueeTickers) {
+                const chip = this.doc.createElement('button');
+                chip.type = 'button';
+                chip.className = 'vela-wt-marquee-chip';
+                chip.dataset.ticker = ticker;
+                if (clone) chip.tabIndex = -1;
+
+                const parsed = parseSymbol(ticker).ticker || ticker;
+                const display = parsed.endsWith('USDT') && parsed.length > 4 ? parsed.slice(0, -4) : parsed;
+                const symEl = this.doc.createElement('span');
+                symEl.className = 'vela-wt-mc-sym';
+                symEl.textContent = display;
+                chip.appendChild(symEl);
+
+                const quote = this.marqueeQuotes.get(ticker);
+                const priceEl = this.doc.createElement('span');
+                priceEl.className = 'vela-wt-mc-price';
+                priceEl.textContent = quote ? formatMarqueePrice(quote.price) : '—';
+                chip.appendChild(priceEl);
+
+                if (quote) {
+                    const pctEl = this.doc.createElement('span');
+                    pctEl.className = 'vela-wt-mc-pct';
+                    const up = quote.changePct >= 0;
+                    pctEl.dataset.dir = up ? 'up' : 'down';
+                    pctEl.textContent = `${up ? '+' : ''}${quote.changePct.toFixed(2)}%`;
+                    chip.appendChild(pctEl);
+                }
+                chip.addEventListener('click', () => this.opts.onSelectTicker?.(ticker));
+                group.appendChild(chip);
+            }
+            return group;
+        };
+
+        track.append(buildGroup(false), buildGroup(true));
+        this.marqueeEl.appendChild(track);
+        this.marqueeDockMag.sync();
+    }
+}
+
+function formatMarqueePrice(n: number): string {
+    if (n >= 1000) return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    if (n >= 1) return `$${n.toFixed(3)}`;
+    return `$${n.toPrecision(4)}`;
 }

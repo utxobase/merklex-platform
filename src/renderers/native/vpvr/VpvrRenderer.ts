@@ -2,6 +2,7 @@ import type { OHLCV } from '../../../core/model/ohlcv';
 import type { VpvrLayerData } from '../../../core/model/volume-layers';
 import type { VelaTheme } from '../../../core/options';
 import type { CoordinateSystem, PriceScale, PaneBounds } from '../core/CoordinateSystem';
+import { BBG_DOWN, BBG_UP } from '../core/terminalPalette';
 import { buildVpvrProfile, type VpvrProfile } from './profile';
 import { paintVpvr } from './paintVpvr';
 import { beginPlotFrame } from '../core/plotDirection';
@@ -81,7 +82,12 @@ export class VpvrRenderer {
             rightX: coords.width,
             maxW: coords.width * data.widthFrac,
             yOf: (p) => coords.priceToY(p, scale, bounds),
-        }, { upColor: data.upColor, downColor: data.downColor, showPoc: data.showPoc, pocColor: theme.textColor });
+        }, {
+            upColor: theme.terminalStyle === 'bloomberg' ? BBG_UP : data.upColor,
+            downColor: theme.terminalStyle === 'bloomberg' ? BBG_DOWN : data.downColor,
+            showPoc: data.showPoc,
+            pocColor: theme.textColor,
+        });
         ctx.restore();
     }
 }

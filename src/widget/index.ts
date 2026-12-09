@@ -56,6 +56,13 @@ export {
     PLAYGROUND_ACTION_ID,
     type PlaygroundLinkOptions,
 } from './playground-link';
+export {
+    registerChristmasSnow,
+    isChristmasSeason,
+    CHRISTMAS_SNOW_ACTION_ID,
+    type ChristmasSnowOptions,
+} from './christmas-snow';
+export { type TerminalStyleMode } from './terminal-modes';
 export { listMyScripts, saveMyScript, deleteMyScript, hydrateMyScripts, onMyScriptsChange, type SavedScript, type SavedScriptLanguage } from './my-scripts';
 export {
     listSavedLayouts,

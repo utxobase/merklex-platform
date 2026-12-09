@@ -15,14 +15,18 @@ import { registerLoginIcons, type LoginAccount } from './login-panel';
 import { iconEl, iconMarkup, registerIcon, svg16 } from '@luxalgo/vela-ui/icons';
 import { injectChromeStyles } from '../ui/chromeStyles';
 
+import { attachToolbarDrag } from '../ui/dragReorder';
+import { attachDockMagnify, type DockMagnifyHandle } from '../ui/dockMagnify';
+import { terminalModeOfThemeId, type TerminalStyleMode } from './terminal-modes';
+
 registerIcon('save', '<svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 2.5h8l2.5 2.5v8.5H3z"/><path d="M5 2.5v3h5v-3M5 13.5v-4h6v4"/></svg>');
+registerIcon('easter-egg', '<svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="2.5" width="13" height="9" rx="1.2"/><path d="M5 13.5h6M8 11.5v2"/><path d="M4.2 7.5 6 5.7 7.6 7.3 10.6 4.5" stroke-width="1.4"/><circle cx="11.5" cy="7.5" r="0.8" fill="currentColor" stroke="none"/></svg>');
 import { chartType } from '../chart-types/registry';
 import { topbarActionOverride, widgetActions, type SidePanelButton, type WidgetContext } from './contributions';
 import { resolveTopbarComposition, topbarHas, TOPBAR_BUILTIN_IDS, type ResolvedTopbarComposition, type TopbarComposition } from './topbar-composition';
 import { BUILTIN_PRICE_STYLES, priceStyleIds } from '../renderers/native/core/chartConfig';
 import { favoriteTimeframeChips, parseTimeframe, timeframeLabel } from './timeframe';
 import { parseSymbol } from '../data/ProviderRegistry';
-import { attachToolbarDrag } from '../ui/dragReorder';
 import { css } from '@luxalgo/vela-ui/css';
 import { t } from '@luxalgo/vela-ui/t';
 
@@ -112,15 +116,49 @@ const CSS = css`@layer vela.chrome {
 
 .vela-widget-topbar [data-topbar-hidden] { display: none !important; }
 .vela-widget-topbar {
+    position: relative;
     display: flex;
     align-items: center;
     gap: ${t.space[1]};
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
     padding: ${t.space[1]} ${t.space[2]};
     border-bottom: 1px solid ${t.border.soft};
     color: ${t.fg};
     font-size: ${t.fontSize.md};
     flex: none;
 }
+.vela-widget-topbar::-webkit-scrollbar { display: none; }
+.vela-topbar-scroll {
+    all: unset;
+    box-sizing: border-box;
+    position: sticky;
+    flex: none;
+    width: 22px;
+    height: 28px;
+    align-items: center;
+    justify-content: center;
+    border-radius: ${t.radius.md};
+    border: 1px solid ${t.border};
+    background: ${t.surface.elev};
+    color: ${t.fg.bright};
+    cursor: pointer;
+    z-index: ${t.z.dialog};
+    transition:
+        background ${t.dur.fast} ${t.ease},
+        color ${t.dur.fast} ${t.ease},
+        border-color ${t.dur.fast} ${t.ease},
+        transform ${t.dur.fast} ${t.ease};
+}
+.vela-topbar-scroll[data-dir='prev'] { inset-inline-start: 0; order: -1; }
+.vela-topbar-scroll[data-dir='next'] { inset-inline-end: 0; }
+.vela-topbar-scroll:where(:not([hidden])) { display: inline-flex; }
+.vela-topbar-scroll:hover { background: ${t.hover.strong}; border-color: ${t.border.strong}; }
+.vela-topbar-scroll:active { transform: scale(0.92); }
+.vela-topbar-scroll .vela-icon { font-size: 14px; width: 14px; height: 14px; }
 .vela-widget-symbol, .vela-widget-tf, .vela-widget-style, .vela-widget-indicators, .vela-widget-replay, .vela-widget-login, .vela-widget-action-left {
     all: unset;
     box-sizing: border-box;
@@ -277,6 +315,7 @@ const CSS = css`@layer vela.chrome {
 .vela-widget-tool[data-active='1'] { background: ${t.hover}; color: ${t.fg.bright}; }
 .vela-widget-undoredo { display: inline-flex; align-items: center; gap: ${t.space[1]}; }
 .vela-widget-topbar [data-topbar-id][data-dragging='1'] { cursor: grabbing; background: ${t.surface.elev}; border-radius: ${t.radius.md}; box-shadow: ${t.shadow.dialog}; transition: none; }
+.vela-widget-topbar [data-dock-mag='1'] { transition: background ${t.dur.fast} ${t.ease}, color ${t.dur.fast} ${t.ease}; }
 .vela-widget-save-group { display: inline-flex; align-items: center; gap: 1px; }
 .vela-widget-save-caret {
     all: unset;
@@ -553,10 +592,12 @@ export interface TopbarOptions {
         onRename: (id: string, name: string) => void;
         onDelete: (id: string) => void;
     };
-    /** Active theme id (`'light'`, `'black'`, `'dark'`, or a registered id). */
+    /** Active theme id (`'light'`, `'black'`, `'dark'`, `'retro'`, `'bloomberg'`, or a registered id). */
     theme?: ThemeId;
     /** Theme switcher callback from the topbar theme dropdown. */
     onThemeChange?: (theme: ThemeId) => void;
+    /** Easter egg terminal style switcher callback (`retro`, `bloomberg`, `normal`). */
+    onEasterEggChange?: (mode: TerminalStyleMode) => void;
     /** Live widget context for contributed actions (topbar target). */
     getContext?: () => WidgetContext;
     /** The host's declarative composition (see {@link TopbarComposition}) — which
@@ -597,6 +638,12 @@ const TEXT = {
     themeLight: msg('widget.topbar.themeLight', 'Light'),
     themeBlack: msg('widget.topbar.themeBlack', 'Dark (Black)'),
     themeDark: msg('widget.topbar.themeDark', 'Dark'),
+    easterEgg: msg('widget.topbar.easterEgg', 'Terminal Style'),
+    themeRetro: msg('widget.topbar.themeRetro', '1980s Retro'),
+    themeBloomberg: msg('widget.topbar.themeBloomberg', 'Bloomberg Terminal'),
+    themeNormal: msg('widget.topbar.themeNormal', 'Normal'),
+    scrollLeft: msg('widget.topbar.scrollLeft', 'Scroll toolbar left'),
+    scrollRight: msg('widget.topbar.scrollRight', 'Scroll toolbar right'),
     timeframe: msg('widget.topbar.timeframe', 'Timeframe'),
     chartStyle: msg('widget.topbar.chartStyle', 'Chart style'),
     layout: msg('widget.topbar.layout', 'Layout'),
@@ -648,6 +695,8 @@ export class Topbar {
     private editingLayoutId: string | null = null;
     private themeBtn: HTMLButtonElement | null = null;
     private readonly themeMenu: DropdownMenu | null = null;
+    private easterEggBtn: HTMLButtonElement | null = null;
+    private readonly easterEggMenu: DropdownMenu | null = null;
     private loginBtn!: HTMLButtonElement;
     private loginLabel: Text | null = null;
     private loginAccount: LoginAccount | null = null;
@@ -660,7 +709,17 @@ export class Topbar {
     private readonly comp: ResolvedTopbarComposition;
     private readonly baseTfIndex: number;
     private readonly rightContainer: HTMLElement;
+    private readonly scrollPrevBtn: HTMLButtonElement;
+    private readonly scrollNextBtn: HTMLButtonElement;
+    private scrollTargetLeft: number | null = null;
+    private scrollPos = 0;
+    private scrollRaf: number | null = null;
+    private scrollLastMs = 0;
+    private scrollHoldTimer: number | null = null;
+    private scrollHoldDir: -1 | 1 | 0 = 0;
+    private scrollHoldUsed = false;
     private readonly disposeDrag: () => void;
+    private readonly dockMag: DockMagnifyHandle;
     private renderBarSideEls: (side: 'left' | 'right', id: string) => HTMLElement[] = () => [];
     /** Each rendered built-in item's elements (its trailing hairline included), for runtime hiding. */
     private readonly itemEls = new Map<string, HTMLElement[]>();
@@ -689,6 +748,7 @@ export class Topbar {
         this.hairlineRaf = win?.requestAnimationFrame(() => {
             this.hairlineRaf = 0;
             this.syncHairlines();
+            this.syncScrollArrows();
         }) ?? 0;
     };
     private hairlineRo: ResizeObserver | null = null;
@@ -860,6 +920,27 @@ export class Topbar {
                 },
             });
         }
+        const easterEggBtn = vis('easterEgg') && opts.onEasterEggChange
+            ? tool('vela-widget-easter-egg', 'easter-egg', TEXT.easterEgg)
+            : null;
+        if (easterEggBtn) {
+            this.easterEggBtn = easterEggBtn;
+            const mode = terminalModeOfThemeId(this.themeId);
+            easterEggBtn.dataset.mode = mode;
+            if (mode !== 'normal') easterEggBtn.dataset.active = '1';
+            this.easterEggMenu = new DropdownMenu({
+                trigger: easterEggBtn,
+                triggerId: 'vela-topbar-easter-egg',
+                host,
+                side: 'bottom',
+                align: 'end',
+                items: this.easterEggItems(),
+                onSelect: (id) => {
+                    const next = (id === 'retro' || id === 'bloomberg' ? id : 'normal') as TerminalStyleMode;
+                    opts.onEasterEggChange?.(next);
+                },
+            });
+        }
         const screenshotBtn = vis('screenshot') && !topbarActionOverride('screenshot') ? tool('vela-widget-screenshot', 'camera', TEXT.screenshot, opts.onScreenshotClick) : null;
         const fullscreenBtn = vis('fullscreen') && opts.onFullscreenClick ? tool('vela-widget-fullscreen', 'maximize', TEXT.fullscreen, opts.onFullscreenClick) : null;
         if (vis('login')) {
@@ -975,6 +1056,9 @@ export class Topbar {
                 case 'theme':
                     els = themeBtn ? [themeBtn] : [];
                     break;
+                case 'easterEgg':
+                    els = easterEggBtn ? [easterEggBtn] : [];
+                    break;
                 case 'panels':
                     els = [this.panelsHost];
                     break;
@@ -1017,8 +1101,56 @@ export class Topbar {
 
         this.rightContainer = doc.createElement('span');
         this.rightContainer.className = 'vela-topbar-right';
+
+        const makeScrollArrow = (dir: 'prev' | 'next', icon: string, label: MessageLike): HTMLButtonElement => {
+            const sign: -1 | 1 = dir === 'next' ? 1 : -1;
+            const btn = doc.createElement('button');
+            btn.type = 'button';
+            btn.className = 'vela-topbar-scroll';
+            btn.dataset.dir = dir;
+            btn.hidden = true;
+            btn.setAttribute('aria-label', this.t(label));
+            btn.appendChild(iconEl(icon, doc));
+            this.labeledTooltip(btn, label, `vela-topbar-scroll-${dir}`, this.tooltips);
+            this.relabels.push(() => btn.setAttribute('aria-label', this.t(label)));
+            btn.addEventListener('pointerdown', (e) => {
+                if (e.button !== 0) return;
+                this.startArrowHold(sign);
+            });
+            for (const ev of ['pointerup', 'pointerleave', 'pointercancel', 'blur'] as const) {
+                btn.addEventListener(ev, () => this.stopArrowHold());
+            }
+            btn.addEventListener('click', () => {
+                if (this.scrollHoldUsed) {
+                    this.scrollHoldUsed = false;
+                    return;
+                }
+                this.slideTrack(sign);
+            });
+            return btn;
+        };
+        this.scrollPrevBtn = makeScrollArrow('prev', 'chevron-left', TEXT.scrollLeft);
+        this.scrollNextBtn = makeScrollArrow('next', 'chevron-right', TEXT.scrollRight);
+
         this.layoutBar();
         host.appendChild(this.el);
+
+        this.el.addEventListener('scroll', () => {
+            if (this.scrollRaf == null) this.scrollTargetLeft = null;
+            this.syncScrollArrows();
+        }, { passive: true });
+        this.el.addEventListener(
+            'wheel',
+            (e) => {
+                if (this.el.scrollWidth <= this.el.clientWidth + 1) return;
+                const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+                if (delta !== 0) {
+                    e.preventDefault();
+                    this.glideTrackBy(delta);
+                }
+            },
+            { passive: false },
+        );
 
         this.disposeDrag = attachToolbarDrag(this.el, {
             axis: 'x',
@@ -1028,6 +1160,8 @@ export class Topbar {
                         .filter(
                             (child): child is HTMLElement =>
                                 child instanceof HTMLElement &&
+                                child !== this.rightContainer &&
+                                !child.classList.contains('vela-topbar-scroll') &&
                                 typeof child.dataset.topbarId === 'string' &&
                                 child.dataset.topbarFixed === undefined &&
                                 child.dataset.topbarHidden === undefined &&
@@ -1041,7 +1175,8 @@ export class Topbar {
                 const rightRect = this.rightContainer.getBoundingClientRect();
                 if (rightRect.width > 0 && clientX >= rightRect.left - 12) return 'right';
                 const leftEls = [...this.el.children].filter(
-                    (el): el is HTMLElement => el !== this.rightContainer && el instanceof HTMLElement,
+                    (el): el is HTMLElement =>
+                        el !== this.rightContainer && !el.classList.contains('vela-topbar-scroll') && el instanceof HTMLElement,
                 );
                 const leftLast = leftEls[leftEls.length - 1];
                 const leftEnd = leftLast ? leftLast.getBoundingClientRect().right : 0;
@@ -1054,6 +1189,7 @@ export class Topbar {
                 this.styleChipMenu?.api.setOpen(false);
                 this.exportMenu?.api.setOpen(false);
                 this.themeMenu?.api.setOpen(false);
+                this.easterEggMenu?.api.setOpen(false);
                 this.layoutPicker?.close();
                 this.closeSaveLayoutsPopover();
             },
@@ -1066,6 +1202,23 @@ export class Topbar {
                 );
             },
         });
+        this.dockMag = attachDockMagnify(this.el, {
+            axis: 'x',
+            items: () =>
+                [
+                    ...this.el.querySelectorAll<HTMLElement>(
+                        '.vela-widget-tool, .vela-widget-symbol, .vela-widget-tf, .vela-widget-tf-caret, .vela-widget-style-chip, .vela-widget-style, .vela-widget-indicators, .vela-widget-replay, .vela-widget-login, .vela-widget-action-left',
+                    ),
+                ].filter((el) => !el.hidden && !el.closest('[hidden]') && !el.closest('[data-topbar-hidden]')),
+            targetOf: (el) => {
+                const icon = el.classList.contains('vela-widget-tool') ? el.querySelector<HTMLElement>('.vela-icon') : null;
+                return icon ?? el;
+            },
+            intensity: 0.85,
+            origin: 'center center',
+            nudgePx: 0,
+            nudgeAxis: 'y',
+        });
         this.renderTfChips();
         this.renderStyleChips();
         // Snap after layout; RO catches later reflows (symbol / timeframe length).
@@ -1074,6 +1227,7 @@ export class Topbar {
         this.hairlineRo.observe(this.el);
         doc.defaultView?.addEventListener('resize', this.onHairlineSync);
         this.renderActions();
+        this.syncScrollArrows();
 
         this.labeledTooltip(this.tfCaret, TEXT.timeframe, 'vela-topbar-tf', this.tooltips);
         this.labeledTooltip(this.styleButton, TEXT.chartStyle, 'vela-topbar-style', this.tooltips);
@@ -1159,7 +1313,9 @@ export class Topbar {
         };
 
         this.rightContainer.replaceChildren(...buildSide(this.comp.right, 'right'));
-        this.el.replaceChildren(...buildSide(this.comp.left, 'left'), this.rightContainer);
+        this.el.replaceChildren(this.scrollPrevBtn, ...buildSide(this.comp.left, 'left'), this.rightContainer, this.scrollNextBtn);
+        this.syncScrollArrows();
+        this.dockMag?.sync();
     }
 
     private reorderTool(rawMovedId: string, fromSection: 'left' | 'right', toSection: 'left' | 'right', toSectionIdx: number): void {
@@ -1500,14 +1656,21 @@ export class Topbar {
         else delete this.loginBtn.dataset.signedIn;
     }
 
-    /** Reflect the active workspace theme id (`light`, `black`, `dark`, or registered id). */
+    /** Reflect the active workspace theme id (`light`, `black`, `dark`, `retro`, `bloomberg`, or registered id). */
     setTheme(theme: ThemeId): void {
         this.themeId = theme;
         if (this.themeBtn) {
             this.themeBtn.dataset.theme = theme;
             this.themeBtn.replaceChildren(iconEl(this.themeIconFor(theme), this.themeBtn.ownerDocument));
         }
+        if (this.easterEggBtn) {
+            const mode = terminalModeOfThemeId(theme);
+            this.easterEggBtn.dataset.mode = mode;
+            if (mode !== 'normal') this.easterEggBtn.dataset.active = '1';
+            else delete this.easterEggBtn.dataset.active;
+        }
         this.themeMenu?.setItems(this.themeItems());
+        this.easterEggMenu?.setItems(this.easterEggItems());
     }
 
     /**
@@ -1767,6 +1930,8 @@ export class Topbar {
     }
 
     destroy(): void {
+        this.stopTrackGlide();
+        this.dockMag.destroy();
         this.disposeDrag();
         this.closeSaveLayoutsPopover();
         this.hairlineRo?.disconnect();
@@ -1778,6 +1943,7 @@ export class Topbar {
         this.styleChipMenu?.destroy();
         this.exportMenu?.destroy();
         this.themeMenu?.destroy();
+        this.easterEggMenu?.destroy();
         this.layoutPicker?.destroy();
         for (const t of [...this.tooltips, ...this.styleChipTooltips, ...this.panelTooltips, ...this.actionTooltips]) t.destroy();
         this.el.remove();
@@ -1820,8 +1986,18 @@ export class Topbar {
         this.styleMenu.setItems(this.styleItems());
         this.exportMenu?.setItems(this.exportItems());
         this.themeMenu?.setItems(this.themeItems());
+        this.easterEggMenu?.setItems(this.easterEggItems());
         this.layoutPicker?.relabel();
         this.renderActions();
+    }
+
+    private easterEggItems(): MenuItemDescriptor[] {
+        const mode = terminalModeOfThemeId(this.themeId);
+        return [
+            { id: 'retro', label: this.t(TEXT.themeRetro), icon: 'easter-egg', checked: mode === 'retro' },
+            { id: 'bloomberg', label: this.t(TEXT.themeBloomberg), icon: 'style-candles', checked: mode === 'bloomberg' },
+            { id: 'normal', label: this.t(TEXT.themeNormal), icon: this.themeIconFor(this.themeId), separatorBefore: true, checked: mode === 'normal' },
+        ];
     }
 
     private themeIconFor(theme: ThemeId): string {
@@ -1844,6 +2020,107 @@ export class Topbar {
                 ...(i === 0 ? { separatorBefore: true } : {}),
             })),
         ];
+    }
+
+    /** Update mini scroll arrow visibility based on horizontal overflow of `.vela-widget-topbar`. */
+    syncScrollArrows(): void {
+        const overflow = this.el.scrollWidth > this.el.clientWidth + 1;
+        if (!overflow) {
+            this.scrollPrevBtn.hidden = true;
+            this.scrollNextBtn.hidden = true;
+            return;
+        }
+        const left = this.el.scrollLeft;
+        const maxLeft = this.el.scrollWidth - this.el.clientWidth;
+        this.scrollPrevBtn.hidden = left <= 1;
+        this.scrollNextBtn.hidden = left >= maxLeft - 1;
+    }
+
+    private slideTrack(dir: -1 | 1): void {
+        const step = Math.max(150, Math.round((this.el.clientWidth || 320) * 0.55));
+        this.glideTrackBy(dir * step);
+    }
+
+    private startArrowHold(dir: -1 | 1): void {
+        this.stopArrowHold();
+        this.scrollHoldUsed = false;
+        const win = this.el.ownerDocument.defaultView;
+        if (!win) return;
+        this.scrollHoldTimer = win.setTimeout(() => {
+            this.scrollHoldTimer = null;
+            this.scrollHoldDir = dir;
+            this.scrollHoldUsed = true;
+            this.ensureTrackGlideLoop();
+        }, 170);
+    }
+
+    private stopArrowHold(): void {
+        const win = this.el.ownerDocument.defaultView;
+        if (this.scrollHoldTimer != null) {
+            win?.clearTimeout(this.scrollHoldTimer);
+            this.scrollHoldTimer = null;
+        }
+        this.scrollHoldDir = 0;
+    }
+
+    private glideTrackBy(deltaPx: number): void {
+        const maxLeft = Math.max(0, this.el.scrollWidth - this.el.clientWidth);
+        if (maxLeft <= 0) return;
+        const base = this.scrollRaf != null && this.scrollTargetLeft != null ? this.scrollTargetLeft : this.el.scrollLeft;
+        if (this.scrollRaf == null) this.scrollPos = this.el.scrollLeft;
+        this.scrollTargetLeft = Math.max(0, Math.min(maxLeft, base + deltaPx));
+        this.ensureTrackGlideLoop();
+    }
+
+    private ensureTrackGlideLoop(): void {
+        if (this.scrollRaf != null) return;
+        const win = this.el.ownerDocument.defaultView;
+        if (!win || typeof win.requestAnimationFrame !== 'function') {
+            if (this.scrollTargetLeft != null) {
+                this.el.scrollLeft = this.scrollTargetLeft;
+                this.scrollTargetLeft = null;
+                this.syncScrollArrows();
+            }
+            return;
+        }
+        this.scrollLastMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const stepFrame = (now: number): void => {
+            this.scrollRaf = null;
+            const dt = Math.min(0.05, Math.max(0.001, (now - this.scrollLastMs) / 1000));
+            this.scrollLastMs = now;
+            const maxLeft = Math.max(0, this.el.scrollWidth - this.el.clientWidth);
+            if (this.scrollHoldDir !== 0) {
+                const holdBase = this.scrollTargetLeft ?? this.scrollPos;
+                this.scrollTargetLeft = Math.max(0, Math.min(maxLeft, holdBase + this.scrollHoldDir * 440 * dt));
+            }
+            if (this.scrollTargetLeft == null) return;
+            const target = Math.max(0, Math.min(maxLeft, this.scrollTargetLeft));
+            const diff = target - this.scrollPos;
+            if (Math.abs(diff) <= 0.75 && this.scrollHoldDir === 0) {
+                this.scrollPos = target;
+                this.el.scrollLeft = target;
+                this.scrollTargetLeft = null;
+                this.syncScrollArrows();
+                return;
+            }
+            // Critically damped sub-pixel easing curve (~15 rad/s) — buttery smooth across 60Hz/120Hz displays.
+            const alpha = 1 - Math.exp(-15 * dt);
+            this.scrollPos += diff * alpha;
+            this.el.scrollLeft = this.scrollPos;
+            this.syncScrollArrows();
+            this.scrollRaf = win.requestAnimationFrame(stepFrame);
+        };
+        this.scrollRaf = win.requestAnimationFrame(stepFrame);
+    }
+
+    private stopTrackGlide(): void {
+        this.stopArrowHold();
+        const win = this.el.ownerDocument.defaultView;
+        if (this.scrollRaf != null) {
+            win?.cancelAnimationFrame(this.scrollRaf);
+            this.scrollRaf = null;
+        }
+        this.scrollTargetLeft = null;
     }
 
     /** Paint each `.vela-sep` as exactly one device pixel, snapped to the pixel grid. */

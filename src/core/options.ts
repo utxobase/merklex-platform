@@ -98,6 +98,8 @@ export interface VelaTheme {
     upColor: string;
     downColor: string;
     fontFamily: string;
+    /** Optional terminal chrome/canvas visual mode activated on the chart and UI. */
+    terminalStyle?: 'normal' | 'retro' | 'bloomberg';
     /** The UI's settings beyond these colors: brand color, radius scale, font, any token,
      *  component settings. The chrome builds its tokens from the colors and these. */
     ui?: ThemeSettings;
@@ -296,7 +298,7 @@ export interface AnimationConfig {
 }
 
 /** The first-paint reveal styles: `settle` overshoots and eases back, `grow` eases out. */
-export type IntroStyle = 'settle' | 'grow';
+export type IntroStyle = 'settle' | 'grow' | 'bloomberg' | 'retro';
 
 /** Object form of `animations.intro` — style and/or sweep duration (ms). */
 export interface IntroConfig {
@@ -352,12 +354,13 @@ export function resolveLiveBarEaseMs(value: unknown): number {
 export function resolveIntro(value: unknown): IntroAnimation {
     const off: IntroAnimation = { style: false, duration: 0 };
     if (value === true) return { style: 'settle', duration: INTRO_DURATION_DEFAULT_MS };
-    if (value === 'settle' || value === 'grow') return { style: value, duration: INTRO_DURATION_DEFAULT_MS };
+    if (value === 'settle' || value === 'grow' || value === 'bloomberg' || value === 'retro') return { style: value, duration: INTRO_DURATION_DEFAULT_MS };
     if (value && typeof value === 'object') {
         const o = value as IntroConfig;
         const d = o.duration;
+        const style: IntroStyle = o.style === 'grow' || o.style === 'bloomberg' || o.style === 'retro' ? o.style : 'settle';
         return {
-            style: o.style === 'grow' ? 'grow' : 'settle',
+            style,
             duration: typeof d === 'number' && Number.isFinite(d) && d > 0 ? Math.min(d, INTRO_DURATION_MAX_MS) : INTRO_DURATION_DEFAULT_MS,
         };
     }

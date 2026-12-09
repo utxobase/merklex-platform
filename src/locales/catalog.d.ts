@@ -116,6 +116,7 @@ export interface VelaCoreMessageCatalog {
     'chart.settings.crosshairLabelBg': string;
     'chart.settings.crosshairOpacity': string;
     'chart.settings.dashed': string;
+    'chart.settings.decrease': string;
     'chart.settings.dotted': string;
     'chart.settings.events': string;
     'chart.settings.fillBottomArea': string;
@@ -133,6 +134,7 @@ export interface VelaCoreMessageCatalog {
     'chart.settings.hollow': string;
     'chart.settings.horizontal': string;
     'chart.settings.horzGridStyle': string;
+    'chart.settings.increase': string;
     'chart.settings.indexedTo100': string;
     'chart.settings.invertScale': string;
     'chart.settings.lastPriceLabel': string;
@@ -2409,6 +2411,7 @@ export interface VelaCoreMessageCatalog {
     'widget.cellControls.restoreLayout': string;
     'widget.cellControls.zoomIn': string;
     'widget.cellControls.zoomOut': string;
+    'widget.christmasSnow.label': string;
     'widget.coinglass.aboveShorts': string;
     'widget.coinglass.alertAdded': string;
     'widget.coinglass.alertBtn': string;
@@ -2787,6 +2790,7 @@ export interface VelaCoreMessageCatalog {
     'widget.statusline.part.ohlc': string;
     'widget.statusline.replay': string;
     'widget.statusline.showChart': string;
+    'widget.symbolPicker.addToWatchlist': string;
     'widget.symbolPicker.allExchanges': string;
     'widget.symbolPicker.assets': string;
     'widget.symbolPicker.browse': string;
@@ -2800,6 +2804,7 @@ export interface VelaCoreMessageCatalog {
     'widget.symbolPicker.navHint': string;
     'widget.symbolPicker.noMatch': string;
     'widget.symbolPicker.openHint': string;
+    'widget.symbolPicker.removeFromWatchlist': string;
     'widget.symbolPicker.search': string;
     'widget.symbolPicker.shortcutHint': string;
     'widget.symbolPicker.showContracts': string;
@@ -2844,6 +2849,7 @@ export interface VelaCoreMessageCatalog {
     'widget.topbar.currentTimeframe': string;
     'widget.topbar.customTimeframe': string;
     'widget.topbar.deleteLayout': string;
+    'widget.topbar.easterEgg': string;
     'widget.topbar.export': string;
     'widget.topbar.exportCsv': string;
     'widget.topbar.exportCsvUnix': string;
@@ -2863,12 +2869,17 @@ export interface VelaCoreMessageCatalog {
     'widget.topbar.saveNewLayout': string;
     'widget.topbar.savedLayoutsTitle': string;
     'widget.topbar.screenshot': string;
+    'widget.topbar.scrollLeft': string;
+    'widget.topbar.scrollRight': string;
     'widget.topbar.styleSettings': string;
     'widget.topbar.switchTimeframe': string;
     'widget.topbar.theme': string;
     'widget.topbar.themeBlack': string;
+    'widget.topbar.themeBloomberg': string;
     'widget.topbar.themeDark': string;
     'widget.topbar.themeLight': string;
+    'widget.topbar.themeNormal': string;
+    'widget.topbar.themeRetro': string;
     'widget.topbar.timeframe': string;
     'widget.topbar.timeframeUnavailable': string;
     'widget.topbar.timeframes': string;
@@ -2976,6 +2987,11 @@ export interface VelaCoreMessageCatalog {
     'workspace.save.title': string;
     'workspace.settings.advanced': string;
     'workspace.settings.barsToFetch': string;
+    'workspace.settings.dockMagnification': string;
+    'workspace.settings.dockMagnifyEnable': string;
+    'workspace.settings.dockMagnifyPeak': string;
+    'workspace.settings.dockMagnifySize': string;
+    'workspace.settings.dockMagnifySmoothness': string;
     'workspace.settings.extendedColor': string;
     'workspace.settings.extendedHours': string;
     'workspace.settings.indicatorTitles': string;
@@ -2996,6 +3012,7 @@ export interface VelaCoreMessageCatalog {
     'workspace.settings.timeZone': string;
     'workspace.settings.timeZoneRow': string;
     'workspace.settings.tradingSession': string;
+    'workspace.settings.unitPx': string;
     'workspace.settings.watermark': string;
     'workspace.settings.watermarkBottomLeft': string;
     'workspace.settings.watermarkBottomRight': string;
@@ -3019,6 +3036,8 @@ export interface VelaCoreMessageCatalog {
     'workspace.tabs.fallbackTitle': string;
     'workspace.tabs.label': string;
     'workspace.tabs.layoutLabel': string;
+    'workspace.tabs.marqueeEmpty': string;
+    'workspace.tabs.marqueeLabel': string;
     'workspace.tabs.newTab': string;
     'workspace.tabs.sameTicker': string;
     'workspace.tabs.setupTitle': string;

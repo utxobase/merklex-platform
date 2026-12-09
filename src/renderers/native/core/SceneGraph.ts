@@ -198,6 +198,8 @@ export class SceneGraph {
      *  `applyConfig()`; every draw layer reads its knobs from here, falling back to
      *  the theme for any value left at its inherit default. */
     style: ChartStyle = defaultChartStyle();
+    /** Normalized sweep beam position (0..1) while a terminal transition scan animation runs. */
+    terminalScanProgress: number | null = null;
     /** Draw the price/time axis tick labels. */
     showAxisLabels = true;
     /** Strategy trade-marker display (the `tradeMarkers` feature): master toggle, the

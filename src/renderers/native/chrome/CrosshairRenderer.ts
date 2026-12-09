@@ -88,12 +88,20 @@ export class CrosshairRenderer {
             const from = Math.max(0, Math.round(coords.logicalToX(logical + 0.5)));
             if (from < dataW) this.paintShade(ctx, ov.shadeRight, from, dataW, dataH);
         }
-        const strokeColor = ov?.color ?? cs.color ?? theme.textColor;
-        const strokeAlpha = (ov?.opacity ?? cs.opacity) * visAlpha;
+        const mode = theme.terminalStyle;
+        const terminal = mode === 'bloomberg' || mode === 'retro';
+        const strokeColor =
+            ov?.color ??
+            (mode === 'bloomberg'
+                ? '#ff9e1b' // palette-exempt: institutional amber crosshair line
+                : mode === 'retro'
+                  ? '#00e5ff' // palette-exempt: 1980s retro cyan crosshair line
+                  : cs.color ?? theme.textColor);
+        const strokeAlpha = (terminal ? Math.max(ov?.opacity ?? cs.opacity, 0.88) : (ov?.opacity ?? cs.opacity)) * visAlpha;
         ctx.strokeStyle = strokeColor;
         ctx.lineWidth = lineW;
         ctx.globalAlpha = strokeAlpha;
-        setDash(ctx, ov?.style ?? cs.style);
+        setDash(ctx, ov?.style ?? (terminal ? 'dotted' : cs.style));
         ctx.beginPath();
         if (vertical) {
             ctx.moveTo(x, 0);
@@ -106,18 +114,26 @@ export class CrosshairRenderer {
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.lineWidth = 1;
-        // Subtle intersection halo + crisp center pip on canvas backends supporting arc/fill
-        if (vertical && horizontal && !ov && typeof ctx.arc === 'function' && typeof ctx.fill === 'function') {
+        // Terminal modes replace the soft intersection glow with a sharp square hardware reticle.
+        if (vertical && horizontal && !ov) {
             const cy = Math.round(y) + 0.5;
-            ctx.fillStyle = strokeColor;
-            ctx.globalAlpha = Math.min(1, visAlpha * 0.18);
-            ctx.beginPath();
-            ctx.arc(x, cy, 6, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.globalAlpha = Math.min(1, visAlpha * 0.9);
-            ctx.beginPath();
-            ctx.arc(x, cy, 2.25, 0, Math.PI * 2);
-            ctx.fill();
+            if (terminal) {
+                ctx.strokeStyle = strokeColor;
+                ctx.globalAlpha = Math.min(1, visAlpha * 0.95);
+                ctx.strokeRect(Math.round(x) - 5 + 0.5, Math.round(cy) - 5 + 0.5, 10, 10);
+                ctx.fillStyle = strokeColor;
+                ctx.fillRect(Math.round(x) - 1, Math.round(cy) - 1, 2, 2);
+            } else if (typeof ctx.arc === 'function' && typeof ctx.fill === 'function') {
+                ctx.fillStyle = strokeColor;
+                ctx.globalAlpha = Math.min(1, visAlpha * 0.18);
+                ctx.beginPath();
+                ctx.arc(x, cy, 6, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalAlpha = Math.min(1, visAlpha * 0.9);
+                ctx.beginPath();
+                ctx.arc(x, cy, 2.25, 0, Math.PI * 2);
+                ctx.fill();
+            }
         }
         ctx.globalAlpha = visAlpha;
 
@@ -131,15 +147,20 @@ export class CrosshairRenderer {
                 break;
             }
         }
-        const chipBg = cs.labelBackground ?? theme.borderColor;
+        const chipBg =
+            mode === 'bloomberg'
+                ? '#ff9e1b' // palette-exempt: institutional amber axis chip background
+                : mode === 'retro'
+                  ? '#38ff6c' // palette-exempt: 1980s retro green axis chip background
+                  : (cs.labelBackground ?? theme.borderColor);
         // An unscaled pane (axisFormat 'none') has no value axis, so no value chip either.
         if (horizontal && pane && pane.axisFormat !== 'none') {
             const price = coords.yToPrice(ch.y, pane.scale, pane.bounds);
-            this.chip(ctx, dataW + 1, y, formatAxisValue(pane.scale, pane.bounds.height, price, percentScaleFor(scene, pane), scene.priceMintick, pane.axisFormat, scene.format, 'crosshair'), chipBg, 'left', false, theme.background);
+            this.chip(ctx, dataW + 1, y, formatAxisValue(pane.scale, pane.bounds.height, price, percentScaleFor(scene, pane), scene.priceMintick, pane.axisFormat, scene.format, 'crosshair'), chipBg, 'left', false, theme.background, terminal);
         }
         // time chip on the bottom axis
         const showSeconds = scene.variableDuration || (coords.barInterval > 0 && coords.barInterval < 60_000);
-        if (vertical) this.chip(ctx, x, dataH + 1, formatTimeStamp(coords.logicalToTime(logical), scene.timezone, coords.barInterval, scene.format, 'crosshair', showSeconds), chipBg, 'center', true, theme.background);
+        if (vertical) this.chip(ctx, x, dataH + 1, formatTimeStamp(coords.logicalToTime(logical), scene.timezone, coords.barInterval, scene.format, 'crosshair', showSeconds), chipBg, 'center', true, theme.background, terminal);
         ctx.globalAlpha = 1;
     }
 
@@ -171,12 +192,20 @@ export class CrosshairRenderer {
             if (from < dataW) this.paintShade(ctx, ov.shadeRight, from, dataW, dataH);
         }
         if (ext.line === false || x < 0 || x > dataW) return;
+        const mode = theme.terminalStyle;
+        const terminal = mode === 'bloomberg' || mode === 'retro';
         ctx.font = `${scene.style.fontSize}px ${theme.fontFamily}`;
         ctx.textBaseline = 'middle';
-        ctx.strokeStyle = ov?.color ?? cs.color ?? theme.textColor;
+        ctx.strokeStyle =
+            ov?.color ??
+            (mode === 'bloomberg'
+                ? '#ff9e1b' // palette-exempt: institutional amber synced crosshair
+                : mode === 'retro'
+                  ? '#00e5ff' // palette-exempt: 1980s retro cyan synced crosshair
+                  : cs.color ?? theme.textColor);
         ctx.lineWidth = ov?.width ?? cs.width;
         ctx.globalAlpha = (ov?.opacity ?? cs.opacity) * 0.55; // a ghost — dimmer than the local crosshair
-        setDash(ctx, ov?.style ?? cs.style);
+        setDash(ctx, ov?.style ?? (terminal ? 'dotted' : cs.style));
         ctx.beginPath();
         ctx.moveTo(x, 0);
         ctx.lineTo(x, dataH);
@@ -188,7 +217,12 @@ export class CrosshairRenderer {
         ctx.setLineDash([]);
         ctx.lineWidth = 1;
         ctx.globalAlpha = 0.8; // chips stay readable but still read as foreign
-        const chipBg = cs.labelBackground ?? theme.borderColor;
+        const chipBg =
+            mode === 'bloomberg'
+                ? '#ff9e1b' // palette-exempt: institutional amber synced crosshair chip
+                : mode === 'retro'
+                  ? '#38ff6c' // palette-exempt: 1980s retro synced crosshair chip
+                  : cs.labelBackground ?? theme.borderColor;
         if (ext.y != null && ext.price != null && ov?.horizontal !== false) {
             // Same chip the local crosshair puts on the axis, at the ghost's level —
             // formatted on the pane under the line (the price pane, by construction).
@@ -200,11 +234,11 @@ export class CrosshairRenderer {
                 }
             }
             if (pane && pane.axisFormat !== 'none') {
-                this.chip(ctx, dataW + 1, ext.y, formatAxisValue(pane.scale, pane.bounds.height, ext.price, percentScaleFor(scene, pane), scene.priceMintick, pane.axisFormat, scene.format, 'crosshair'), chipBg, 'left', false, theme.background);
+                this.chip(ctx, dataW + 1, ext.y, formatAxisValue(pane.scale, pane.bounds.height, ext.price, percentScaleFor(scene, pane), scene.priceMintick, pane.axisFormat, scene.format, 'crosshair'), chipBg, 'left', false, theme.background, !terminal);
             }
         }
         const showSeconds = scene.variableDuration || (coords.barInterval > 0 && coords.barInterval < 60_000);
-        this.chip(ctx, x, dataH + 1, formatTimeStamp(ext.time, scene.timezone, coords.barInterval, scene.format, 'crosshair', showSeconds), chipBg, 'center', true, theme.background);
+        this.chip(ctx, x, dataH + 1, formatTimeStamp(ext.time, scene.timezone, coords.barInterval, scene.format, 'crosshair', showSeconds), chipBg, 'center', true, theme.background, !terminal);
         ctx.globalAlpha = 1;
     }
 
@@ -249,13 +283,13 @@ export class CrosshairRenderer {
         ctx.globalAlpha = 1;
     }
 
-    private chip(ctx: CanvasRenderingContext2D, x: number, y: number, text: string, bg: string, align: 'left' | 'center', below = false, over = '#000000'): void {
+    private chip(ctx: CanvasRenderingContext2D, x: number, y: number, text: string, bg: string, align: 'left' | 'center', below = false, over = '#000000', square = false): void {
         const w = ctx.measureText(text).width + 8;
         const h = 16;
         const rx = align === 'left' ? x : x - w / 2;
         const ry = below ? y : y - h / 2;
         ctx.fillStyle = bg;
-        if (typeof ctx.roundRect === 'function' && typeof ctx.fill === 'function') {
+        if (!square && typeof ctx.roundRect === 'function' && typeof ctx.fill === 'function') {
             ctx.beginPath();
             ctx.roundRect(rx, ry, w, h, 3);
             ctx.fill();

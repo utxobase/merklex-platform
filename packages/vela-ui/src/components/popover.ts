@@ -107,27 +107,29 @@ export const POPOVER_CSS = css`
             animation: vela-popover-in ${t.dur.fast} ${t.ease};
 
             &[data-closing] {
-                animation: vela-popover-out ${t.dur.fast} ease forwards;
+                will-change: transform, opacity;
+                transform-origin: center top;
+                animation: vela-popover-out calc(${t.dur.med} * 1.1) cubic-bezier(0.4, 0, 0.2, 1) forwards;
             }
         }
         @keyframes vela-popover-in {
             from {
                 opacity: 0;
-                transform: translateY(-4px) scale(0.97);
+                transform: translate3d(0, -4px, 0) scale(0.97);
             }
             to {
                 opacity: 1;
-                transform: translateY(0) scale(1);
+                transform: translate3d(0, 0, 0) scale(1);
             }
         }
         @keyframes vela-popover-out {
             from {
                 opacity: 1;
-                transform: scale(1);
+                transform: perspective(700px) translate3d(0, 0, 0) rotateX(0deg) scale(1, 1);
             }
             to {
                 opacity: 0;
-                transform: scale(0.97);
+                transform: perspective(700px) translate3d(0, -14%, 0) rotateX(-16deg) scale(0.72, 0.48);
             }
         }
     }

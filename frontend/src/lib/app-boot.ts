@@ -12,6 +12,7 @@ import {
     registerWatchlistPanel,
     registerGeminiPanel,
     registerPlaygroundLink,
+    registerChristmasSnow,
 } from '@luxalgo/vela/widget';
 import { VelaWorkspace, type VelaWorkspaceOptions } from '@luxalgo/vela/workspace';
 import { createCloudSyncCoordinator } from './cloud-storage';
@@ -36,6 +37,7 @@ function ensurePanelsRegistered(): void {
         claudeApiKey: (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_CLAUDE_API_KEY,
     });
     registerPlaygroundLink();
+    registerChristmasSnow();
 }
 
 export interface BootSurfaceOptions {

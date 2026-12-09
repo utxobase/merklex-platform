@@ -142,16 +142,18 @@ const injectStyles = defineStyles(
                 }
             }
             [data-slot~='dropdown-menu-content'][data-closing] {
-                animation: vela-menu-out ${t.dur.fast} ease forwards;
+                will-change: transform, opacity;
+                transform-origin: center top;
+                animation: vela-menu-out calc(${t.dur.med} * 1.1) cubic-bezier(0.4, 0, 0.2, 1) forwards;
             }
             @keyframes vela-menu-out {
                 from {
                     opacity: 1;
-                    transform: scale(1);
+                    transform: perspective(700px) translate3d(0, 0, 0) rotateX(0deg) scale(1, 1);
                 }
                 to {
                     opacity: 0;
-                    transform: scale(0.97);
+                    transform: perspective(700px) translate3d(0, -14%, 0) rotateX(-16deg) scale(0.72, 0.48);
                 }
             }
             @keyframes vela-menu-item-in {

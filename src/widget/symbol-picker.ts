@@ -9,34 +9,28 @@ import type { MessageArgs, MessageDescriptor, Translator } from '../core/i18n/ty
 import { Dialog } from '@luxalgo/vela-ui/dialog';
 import { createTabs, type TabsHandle } from '@luxalgo/vela-ui/tabs';
 import { injectChromeStyles } from '../ui/chromeStyles';
-import { iconEl } from '@luxalgo/vela-ui/icons';
+import { attachDockMagnify, type DockMagnifyHandle } from '../ui/dockMagnify';
+import { iconEl, iconMarkup, registerIcon, svg16 } from '@luxalgo/vela-ui/icons';
 import { parseSymbol } from '../data/ProviderRegistry';
 import { tickerIconEl, baseOf } from './symbol-icon';
 import { symbolRanking } from './contributions';
 import { isGroupRow, groupKeyOf, groupMembers, defaultMemberOf } from '../data/symbol-groups';
 import { css } from '@luxalgo/vela-ui/css';
 import { t } from '@luxalgo/vela-ui/t';
+import {
+    listWatchlistFavoriteTickers,
+    listWatchlistTickers,
+    setWatchlistFavorite,
+    toggleWatchlistTicker,
+    WATCHLIST_CHANGE_EVENT,
+} from './watchlist';
 
-const FAV_STORAGE_KEY = 'vela-symbol-favorites-v1';
-
-function readFavoriteSet(): Set<string> {
-    try {
-        if (typeof localStorage === 'undefined') return new Set();
-        const raw = localStorage.getItem(FAV_STORAGE_KEY);
-        if (!raw) return new Set();
-        const arr = JSON.parse(raw);
-        return Array.isArray(arr) ? new Set(arr.filter((x): x is string => typeof x === 'string')) : new Set();
-    } catch {
-        return new Set();
-    }
+if (!iconMarkup('sp-check')) {
+    registerIcon('sp-check', svg16('<path d="M3.2 8.4 6.5 11.7 13 4.8"/>'));
 }
 
-function writeFavoriteSet(favs: Set<string>): void {
-    try {
-        if (typeof localStorage !== 'undefined') localStorage.setItem(FAV_STORAGE_KEY, JSON.stringify([...favs]));
-    } catch {
-        /* ignore quota errors */
-    }
+function readFavoriteSet(): Set<string> {
+    return new Set(listWatchlistFavoriteTickers());
 }
 
 /** First occurrence wins, keyed by venue+ticker — a ranking hook may inject an entry
@@ -341,7 +335,7 @@ const CSS = css`@layer vela.chrome {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 3px;
+    padding: 5px 8px;
     border-radius: ${t.radius.md};
     background: ${t.surface.sunken};
     border: 1px solid ${t.border.soft};
@@ -363,6 +357,7 @@ const CSS = css`@layer vela.chrome {
     font-weight: 600;
     white-space: nowrap;
 }
+.vela-sp-tabs [data-slot='tabs-trigger'][data-dock-mag='1'] { transition: background ${t.dur.fast} ${t.ease}, color ${t.dur.fast} ${t.ease}; }
 .vela-sp-tabs [data-slot='tabs-trigger'][data-selected] {
     background: ${t.selected.bg};
     color: ${t.selected.fg};
@@ -501,6 +496,25 @@ const CSS = css`@layer vela.chrome {
 .vela-sp-star:hover { color: ${t.fg.bright}; }
 .vela-sp-star[data-fav='1'] { color: ${t.accent}; }
 .vela-sp-star svg { width: 12px; height: 12px; }
+.vela-sp-wl-add {
+    all: unset;
+    box-sizing: border-box;
+    width: 22px;
+    height: 22px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: ${t.radius.sm};
+    border: 1px solid ${t.border};
+    background: ${t.surface.elev};
+    color: ${t.fg.muted};
+    flex: none;
+    cursor: pointer;
+    transition: background ${t.dur.fast} ${t.ease}, color ${t.dur.fast} ${t.ease}, border-color ${t.dur.fast} ${t.ease};
+}
+.vela-sp-wl-add:hover { background: ${t.hover}; color: ${t.fg.bright}; border-color: ${t.border.strong}; }
+.vela-sp-wl-add[data-added='1'] { background: color-mix(in srgb, ${t.accent} 16%, ${t.surface.elev}); color: ${t.accent}; border-color: ${t.accent}; }
+.vela-sp-wl-add svg { width: 12px; height: 12px; }
 .vela-sp-avatar {
     width: 28px;
     height: 28px;
@@ -513,6 +527,8 @@ const CSS = css`@layer vela.chrome {
     font-size: ${t.fontSize.md};
     font-weight: 700;
 }
+.vela-sp-coin { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
+.vela-sp-coin[data-dock-mag='1'] { position: relative; }
 .vela-sp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .vela-sp-ticker { font-weight: 700; color: ${t.fg.bright}; font-size: 13.5px; text-transform: uppercase; }
 .vela-sp-desc { color: ${t.fg.muted}; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -656,6 +672,8 @@ const TEXT = {
     shortcutHint: msg('widget.symbolPicker.shortcutHint', '⌘K from anywhere'),
     favoritesOnly: msg('widget.symbolPicker.favoritesOnly', 'Show favorites only'),
     favoriteSymbol: msg('widget.symbolPicker.favoriteSymbol', 'Toggle favorite'),
+    addToWatchlist: msg('widget.symbolPicker.addToWatchlist', 'Add to watchlist'),
+    removeFromWatchlist: msg('widget.symbolPicker.removeFromWatchlist', 'Remove from watchlist'),
     navHint: msg('widget.symbolPicker.navHint', 'Navigate'),
     openHint: msg('widget.symbolPicker.openHint', 'Open'),
     closeHint: msg('widget.symbolPicker.closeHint', 'Close'),
@@ -714,6 +732,9 @@ export class SymbolPicker {
     private favoritesOnly = false;
     private showChip = true;
     private favorites = readFavoriteSet();
+    private watchlistTickers = new Set(listWatchlistTickers());
+    private syncingWatchlist = false;
+    private readonly onWatchlistSync: () => void;
     private tabs!: TabsHandle;
     private visible = PAGE;
     private exhausted = false;
@@ -722,6 +743,10 @@ export class SymbolPicker {
     private ranking = false;
     private shown = false;
     private pickOverride: ((symbol: string) => void) | null = null;
+    private readonly dockMag: DockMagnifyHandle;
+    private readonly railDockMag: DockMagnifyHandle;
+    private readonly tabsDockMag: DockMagnifyHandle;
+    private readonly headDockMag: DockMagnifyHandle;
 
     constructor(private readonly opts: SymbolPickerOptions) {
         this.doc = (opts.host ?? document.body).ownerDocument;
@@ -762,9 +787,11 @@ export class SymbolPicker {
         this.closeBtn.appendChild(iconEl('close', doc));
         this.closeBtn.addEventListener('click', () => this.close());
 
+        const searchIcon = iconEl('search', doc);
+        searchIcon.classList.add('vela-sp-search-icon');
         const searchRow = doc.createElement('div');
         searchRow.className = 'vela-sp-searchrow';
-        searchRow.append(iconEl('search', doc), this.chipEl, this.input, this.kbdHintEl, this.closeBtn);
+        searchRow.append(searchIcon, this.chipEl, this.input, this.kbdHintEl, this.closeBtn);
 
         this.tabs = createTabs({
             variant: 'filled',
@@ -854,6 +881,8 @@ export class SymbolPicker {
                 this.shown = open;
                 if (open) {
                     this.showChip = true;
+                    this.favorites = readFavoriteSet();
+                    this.watchlistTickers = new Set(listWatchlistTickers());
                     this.relabel();
                     this.syncActiveChip();
                     this.input.value = this.seed.toUpperCase();
@@ -901,6 +930,14 @@ export class SymbolPicker {
                 if (key) this.toggleFavorite(key);
                 return;
             }
+            const addWl = target.closest<HTMLButtonElement>('.vela-sp-wl-add');
+            if (addWl) {
+                e.stopPropagation();
+                const row = addWl.closest<HTMLElement>('.vela-sp-row');
+                const key = row?.dataset.ticker?.toUpperCase();
+                if (key) this.toggleWatchlist(key);
+                return;
+            }
             const row = target.closest<HTMLElement>('.vela-sp-row');
             if (!row) return;
             const s = this.rows[Number(row.dataset.i)];
@@ -915,6 +952,48 @@ export class SymbolPicker {
             if (!Number.isFinite(idx) || idx === this.highlighted) return;
             this.highlighted = idx;
             this.renderHighlight(false);
+        });
+        this.onWatchlistSync = () => {
+            if (this.syncingWatchlist) return;
+            this.favorites = readFavoriteSet();
+            this.watchlistTickers = new Set(listWatchlistTickers());
+            if (this.shown) this.refresh();
+        };
+        this.doc.defaultView?.addEventListener(WATCHLIST_CHANGE_EVENT, this.onWatchlistSync);
+        this.dockMag = attachDockMagnify(this.list, {
+            axis: 'y',
+            items: () => [...this.list.querySelectorAll<HTMLElement>('.vela-sp-row')],
+            targetOf: (row) => row.querySelector<HTMLElement>('.vela-sp-coin') ?? row.querySelector<HTMLElement>('.vela-sp-main') ?? row,
+            intensity: 0.65,
+            origin: 'left center',
+            nudgePx: 6,
+            nudgeAxis: 'x',
+        });
+        this.railDockMag = attachDockMagnify(rail, {
+            axis: 'y',
+            items: () => [...rail.querySelectorAll<HTMLElement>('.vela-sp-rail-btn')],
+            targetOf: (btn) => btn.querySelector<HTMLElement>('.vela-sp-rail-btn-label') ?? btn,
+            intensity: 0.65,
+            origin: 'left center',
+            nudgePx: 5,
+            nudgeAxis: 'x',
+        });
+        this.tabsDockMag = attachDockMagnify(tabsWrap, {
+            axis: 'x',
+            items: () => [...tabsWrap.querySelectorAll<HTMLElement>("[data-slot='tabs-trigger']")],
+            intensity: 0.56,
+            origin: 'center center',
+            nudgePx: 0,
+        });
+        this.headDockMag = attachDockMagnify(searchRow, {
+            axis: 'x',
+            items: () =>
+                [...searchRow.querySelectorAll<HTMLElement>('.vela-sp-search-icon, .vela-sp-chip, .vela-sp-close')].filter(
+                    (el) => !el.hidden && !el.closest('[hidden]'),
+                ),
+            intensity: 0.72,
+            origin: 'center center',
+            nudgePx: 0,
         });
     }
 
@@ -951,6 +1030,11 @@ export class SymbolPicker {
     }
 
     destroy(): void {
+        this.dockMag.destroy();
+        this.railDockMag.destroy();
+        this.tabsDockMag.destroy();
+        this.headDockMag.destroy();
+        this.doc.defaultView?.removeEventListener(WATCHLIST_CHANGE_EVENT, this.onWatchlistSync);
         this.dialog.destroy();
     }
 
@@ -980,8 +1064,25 @@ export class SymbolPicker {
     }
 
     private toggleFavorite(tickerKey: string): void {
-        if (!this.favorites.delete(tickerKey)) this.favorites.add(tickerKey);
-        writeFavoriteSet(this.favorites);
+        const nextFav = !this.favorites.has(tickerKey);
+        this.syncingWatchlist = true;
+        try {
+            setWatchlistFavorite(tickerKey, nextFav, this.doc);
+            this.favorites = readFavoriteSet();
+        } finally {
+            this.syncingWatchlist = false;
+        }
+        this.refresh();
+    }
+
+    private toggleWatchlist(tickerKey: string): void {
+        this.syncingWatchlist = true;
+        try {
+            toggleWatchlistTicker(tickerKey, this.doc);
+            this.watchlistTickers = new Set(listWatchlistTickers());
+        } finally {
+            this.syncingWatchlist = false;
+        }
         this.refresh();
     }
 
@@ -1093,6 +1194,7 @@ export class SymbolPicker {
         };
         addVenueBtn(null, this.t(TEXT.allExchanges));
         for (const v of venues.slice(0, 12)) addVenueBtn(v, v);
+        this.railDockMag.sync();
     }
 
     private renderDetailPane(): void {
@@ -1188,6 +1290,8 @@ export class SymbolPicker {
         this.chipClearBtn.setAttribute('aria-label', this.t(TEXT.clearChip));
         this.closeBtn.setAttribute('aria-label', this.t(TEXT.closeHint));
         this.renderFooter();
+        this.tabsDockMag.sync();
+        this.headDockMag.sync();
     }
 
     private computeRows(): SymbolDescriptor[] {
@@ -1237,12 +1341,14 @@ export class SymbolPicker {
         }
         this.rows.forEach((s, i) => this.list.appendChild(this.rowEl(s, i)));
         this.renderHighlight();
+        this.dockMag.sync();
     }
 
     private grow(): void {
         const already = this.rows.length;
         this.rows = this.computeRows();
         this.rows.slice(already).forEach((s, j) => this.list.appendChild(this.rowEl(s, already + j, j)));
+        this.dockMag.sync();
     }
 
     private rowEl(s: SymbolDescriptor, i: number, stagger = i): HTMLElement {
@@ -1265,6 +1371,8 @@ export class SymbolPicker {
         star.appendChild(iconEl(isFav ? 'star-filled' : 'star', doc));
 
         const av = tickerIconEl(doc, baseOf(s), s.ticker, 'vela-sp-avatar', this.opts.iconFor?.(s));
+        const coin = doc.createElement('span');
+        coin.className = 'vela-sp-coin';
         const main = doc.createElement('span');
         main.className = 'vela-sp-main';
         const tickerEl = doc.createElement('span');
@@ -1275,9 +1383,21 @@ export class SymbolPicker {
         const typeSuffix = s.type ? ` · ${s.type}` : '';
         descEl.textContent = s.description ? `${s.description}${typeSuffix}` : (s.type ?? '');
         main.append(tickerEl, descEl);
+        coin.append(av, main);
 
         const spark = sparklineSvg(doc, `${venue ?? ''}:${s.ticker}`);
-        row.append(star, av, main, spark.el);
+        const inWl = this.watchlistTickers.has(favKey);
+        const addBtn = doc.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = 'vela-sp-wl-add';
+        addBtn.dataset.added = inWl ? '1' : '0';
+        const addLabel = this.t(inWl ? TEXT.removeFromWatchlist : TEXT.addToWatchlist);
+        addBtn.title = addLabel;
+        addBtn.setAttribute('aria-label', addLabel);
+        addBtn.setAttribute('aria-pressed', inWl ? 'true' : 'false');
+        addBtn.appendChild(iconEl(inWl ? 'sp-check' : 'plus', doc));
+
+        row.append(star, coin, spark.el);
 
         if (isGroupRow(s)) {
             row.dataset.group = '1';
@@ -1294,6 +1414,7 @@ export class SymbolPicker {
             badge.textContent = venue;
             row.appendChild(badge);
         }
+        row.appendChild(addBtn);
         return row;
     }
 }

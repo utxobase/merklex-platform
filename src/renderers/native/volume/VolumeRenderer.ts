@@ -1,6 +1,8 @@
 import type { OHLCV } from '../../../core/model/ohlcv';
 import type { VolumeLayerData } from '../../../core/model/volume-layers';
+import type { VelaTheme } from '../../../core/options';
 import type { CoordinateSystem, PaneBounds } from '../core/CoordinateSystem';
+import { BBG_DOWN, BBG_UP } from '../core/terminalPalette';
 import { paintVolume } from './paintVolume';
 import { beginPlotFrame } from '../core/plotDirection';
 
@@ -26,6 +28,7 @@ interface VolumeRenderArgs {
     /** True when the indicator was moved into its own (study) pane — columns fill the pane
      *  instead of hugging `heightFrac` of it (the price-pane overlay proportion). */
     fillPane: boolean;
+    theme?: VelaTheme;
 }
 
 /**
@@ -53,7 +56,7 @@ export class VolumeRenderer {
         const ctx = this.ctx;
         const canvas = this.canvas;
         if (!ctx || !canvas) return;
-        const { bars, data, visible, coords, bounds, fillPane } = args;
+        const { bars, data, visible, coords, bounds, fillPane, theme } = args;
 
         const dpr = coords.dpr;
         beginPlotFrame(ctx, dpr);
@@ -88,7 +91,7 @@ export class VolumeRenderer {
             // overlay it occupies the configured bottom fraction.
             maxH: bounds.height * (fillPane ? VOLUME_PANE_FILL_FRAC : data.heightFrac),
             maxVol,
-        }, { up: data.upColor, down: data.downColor });
+        }, theme?.terminalStyle === 'bloomberg' ? { up: BBG_UP, down: BBG_DOWN } : { up: data.upColor, down: data.downColor });
         ctx.restore();
     }
 }

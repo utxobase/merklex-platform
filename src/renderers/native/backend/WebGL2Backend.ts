@@ -7,7 +7,8 @@ import { isLineLikeSeries, seriesShownOn } from '../../../core/model/series';
 import type { CoordinateSystem } from '../core/CoordinateSystem';
 import type { SceneGraph, PaneNode } from '../core/SceneGraph';
 import { candleTier, wickWidth, candleGeometry, snapY, aggregateCandleColumns, candleStickExtent, candleStickColor } from './candle-lod';
-import { BASELINE_TOP_LINE, BASELINE_BOTTOM_LINE, BASELINE_FILL_ALPHA, BASELINE_FILL_ALPHA_FAR, COLUMNS_FILL_ALPHA, withAlpha as cssWithAlpha, effectiveCandlePaint } from '../core/chartConfig';
+import { BASELINE_FILL_ALPHA_FAR, withAlpha as cssWithAlpha } from '../core/chartConfig';
+import { resolveTerminalPlotColor, resolveTerminalPriceColors, resolveTerminalCandlePaint, BBG_UP, BBG_DOWN } from '../core/terminalPalette';
 import { lineMarkerRadius, lineMarkersVisible, columnIsUp, columnGeometry, snapStroke, closeRuns, stepVertices } from './close-styles';
 import type { IRenderBackend } from './IRenderBackend';
 import { Batch, type RGBA } from './gl/Batch';
@@ -341,7 +342,7 @@ export class WebGL2Backend implements IRenderBackend {
         gl.enable(gl.BLEND);
         gl.enable(gl.SCISSOR_TEST);
 
-        const barColorMap = mergeBarColors(scene.indicators);
+        const barColorMap = mergeBarColors(scene.indicators, theme);
         const panes = scene.orderedPanes();
         const liveSlices = new Set<HTMLCanvasElement>();
         for (const pane of panes) {
@@ -418,8 +419,9 @@ export class WebGL2Backend implements IRenderBackend {
                     // Fills paint at the model's z slot, under its own series — a band between
                     // two plots sits behind the plot lines, and the whole model moves as one
                     // unit when its object-tree row is reordered.
-                    for (const f of m.fills) if (f.overlay !== true) this.emitFill(b, m, f, mp, coords, i0, s1, off);
-                    for (const s of m.series) if (s.overlay !== true) this.emitSeries(b, s, mp, coords, i0, s1, theme, off);
+                    for (const f of m.fills) if (f.overlay !== true) this.emitFill(b, m, f, mp, coords, i0, s1, theme, off);
+                    let sIdx = 0;
+                    for (const s of m.series) if (s.overlay !== true) this.emitSeries(b, s, mp, coords, i0, s1, theme, off, sIdx++);
                 }
                 if (drawCandles && !candleDrawn) {
                     drawSlicesUpTo(scene.candleZ);
@@ -433,11 +435,12 @@ export class WebGL2Backend implements IRenderBackend {
                 if (isPrice) {
                     for (const m of scene.indicators.values()) {
                         const off = scene.offsetOf(m.id);
-                        for (const f of m.fills) if (f.overlay === true) this.emitFill(b, m, f, pane, coords, i0, s1, off);
+                        for (const f of m.fills) if (f.overlay === true) this.emitFill(b, m, f, pane, coords, i0, s1, theme, off);
                     }
                     for (const m of scene.indicators.values()) {
                         const off = scene.offsetOf(m.id);
-                        for (const s of m.series) if (s.overlay === true) this.emitSeries(b, s, pane, coords, i0, s1, theme, off);
+                        let fIdx = 0;
+                        for (const s of m.series) if (s.overlay === true) this.emitSeries(b, s, pane, coords, i0, s1, theme, off, fIdx++);
                     }
                 }
                 // Stack-top slices: the topmost indicator's drawings, force_overlay drawings,
@@ -465,7 +468,7 @@ export class WebGL2Backend implements IRenderBackend {
         if (this.glow > 0 && !this.screenProgram && !this.ensureScreenPipeline()) this.glow = 0;
         if (this.glow > 0 && this.screenProgram) {
             this.glowBatch.alpha = this.modelAlpha; // the glow of faded series fades too
-            this.renderGlow(gl, scene, coords, i0, s1);
+            this.renderGlow(gl, scene, coords, theme, i0, s1);
         }
     }
 
@@ -473,7 +476,7 @@ export class WebGL2Backend implements IRenderBackend {
      * Neon bloom: re-render the line series into a half-res FBO, blur it (separable
      * Gaussian, ping-pong), then additively composite the halo over the sharp scene.
      */
-    private renderGlow(gl: WebGL2RenderingContext, scene: SceneGraph, coords: CoordinateSystem, i0: number, i1: number): void {
+    private renderGlow(gl: WebGL2RenderingContext, scene: SceneGraph, coords: CoordinateSystem, theme: VelaTheme, i0: number, i1: number): void {
         const canvas = this.canvas!;
         const hw = Math.max(1, canvas.width >> 1);
         const hh = Math.max(1, canvas.height >> 1);
@@ -496,7 +499,7 @@ export class WebGL2Backend implements IRenderBackend {
         for (const pane of scene.orderedPanes()) {
             const b = this.glowBatch;
             b.reset();
-            this.emitGlowSources(b, scene, pane, coords, i0, i1);
+            this.emitGlowSources(b, scene, pane, coords, theme, i0, i1);
             if (b.vertexCount === 0) continue;
             const topH = Math.round(pane.bounds.top * dpr * 0.5);
             const botH = Math.round((pane.bounds.top + pane.bounds.height) * dpr * 0.5);
@@ -573,21 +576,23 @@ export class WebGL2Backend implements IRenderBackend {
 
     /** The "neon" elements that glow: line/area/step lines + point markers (not candles/fills/bars).
      *  Routing mirrors the main pass: own series per pane, force_overlay series on the price pane. */
-    private emitGlowSources(b: Batch, scene: SceneGraph, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number): void {
-        const emitOne = (s: SeriesSpec, off: number): void => {
+    private emitGlowSources(b: Batch, scene: SceneGraph, pane: PaneNode, coords: CoordinateSystem, theme: VelaTheme, i0: number, i1: number): void {
+        const emitOne = (s: SeriesSpec, off: number, slot: number): void => {
             if (!isLineLikeSeries(s) || !seriesShownOn(s, 'pane')) return;
             if (s.kind === 'histogram' || s.kind === 'columns') return;
-            if (s.kind === 'circles' || s.kind === 'cross') this.emitPointMarkers(b, s, pane, coords, i0, i1, off);
-            else this.emitPolyline(b, s, pane, coords, i0, i1, s.kind === 'step', off);
+            if (s.kind === 'circles' || s.kind === 'cross') this.emitPointMarkers(b, s, pane, coords, i0, i1, theme, off, slot);
+            else this.emitPolyline(b, s, pane, coords, i0, i1, s.kind === 'step', theme, off, slot);
         };
         for (const m of scene.indicatorsForPane(pane.id)) {
             const off = scene.offsetOf(m.id);
-            for (const s of m.series) if (s.overlay !== true) emitOne(s, off);
+            let sIdx = 0;
+            for (const s of m.series) if (s.overlay !== true) emitOne(s, off, sIdx++);
         }
         if (pane.kind === 'price') {
             for (const m of scene.indicators.values()) {
                 const off = scene.offsetOf(m.id);
-                for (const s of m.series) if (s.overlay === true) emitOne(s, off);
+                let fIdx = 0;
+                for (const s of m.series) if (s.overlay === true) emitOne(s, off, fIdx++);
             }
         }
     }
@@ -631,7 +636,7 @@ export class WebGL2Backend implements IRenderBackend {
         b.rect(x1, pane.bounds.top, x2 - x1, pane.bounds.height, parseColor(bg.color));
     }
 
-    private emitFill(b: Batch, model: IndicatorModel, fill: Fill, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, off = 0): void {
+    private emitFill(b: Batch, model: IndicatorModel, fill: Fill, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, theme: VelaTheme, off = 0): void {
         const from = findPoints(model, fill.fromSeriesId);
         const to = findPoints(model, fill.toSeriesId);
         if (!from || !to) return;
@@ -656,8 +661,8 @@ export class WebGL2Backend implements IRenderBackend {
                 const yTop = coords.priceToY(grad.topValue, pane.scale, pane.bounds);
                 const yBot0 = coords.priceToY(grad.bottomValue, pane.scale, pane.bounds);
                 const yBot = yBot0 === yTop ? yTop + 1 : yBot0; // match canvas2d's degenerate nudge
-                const tc = parseColor(grad.topColor);
-                const bc = parseColor(grad.bottomColor);
+                const tc = parseColor(resolveTerminalPlotColor(grad.topColor, theme, 0));
+                const bc = parseColor(resolveTerminalPlotColor(grad.bottomColor, theme, 1));
                 const span = yBot - yTop;
                 const at = (y: number): RGBA => lerpColor(tc, bc, clamp01((y - yTop) / span));
                 if (crosses) {
@@ -672,9 +677,9 @@ export class WebGL2Backend implements IRenderBackend {
                     b.quad4(xPrev, tPrev, at(tPrev), xCur, tCur, at(tCur), xCur, bCur, at(bCur), xPrev, bPrev, at(bPrev));
                 }
             } else {
-                const color = fill.colors ? fill.colors[i - 1 - off] : fill.color;
-                if (!color) continue;
-                const c = parseColor(color);
+                const raw = fill.colors ? fill.colors[i - 1 - off] : fill.color;
+                if (!raw) continue;
+                const c = parseColor(resolveTerminalPlotColor(raw, theme, 0));
                 if (crosses) {
                     // Split crossing ribbons at their intersection so neither triangle overlaps (no bow-tie).
                     const frac = dPrev / (dPrev - dCur);
@@ -704,25 +709,26 @@ export class WebGL2Backend implements IRenderBackend {
         if (scene.basePainting === 'none') return; // plugin style fully replaces the price series
         const bars = scene.bars;
         const st = scene.style;
+        const pc = resolveTerminalPriceColors(scene, theme);
         switch (scene.priceStyle) {
             case 'bars':
-                this.emitBars(b, bars, i0, i1, coords, pane, st.bars.upColor ?? theme.upColor, st.bars.downColor ?? theme.downColor, barColors);
+                this.emitBars(b, bars, i0, i1, coords, pane, pc.up, pc.down, barColors);
                 return;
             case 'line':
-                this.emitPriceLine(b, bars, i0, i1, coords, pane, parseColor(st.line.color ?? theme.upColor), st.line.width);
+                this.emitPriceLine(b, bars, i0, i1, coords, pane, parseColor(pc.line), st.line.width);
                 return;
             case 'linemarkers': {
-                const c = parseColor(st.line.color ?? theme.upColor);
+                const c = parseColor(pc.line);
                 this.emitPriceLine(b, bars, i0, i1, coords, pane, c, st.line.width);
                 this.emitLineMarkers(b, bars, i0, i1, coords, pane, c, st.line.width);
                 return;
             }
             case 'stepline':
-                this.emitStepLine(b, bars, i0, i1, coords, pane, parseColor(st.line.color ?? theme.upColor), st.line.width);
+                this.emitStepLine(b, bars, i0, i1, coords, pane, parseColor(pc.line), st.line.width);
                 return;
             case 'area': {
-                const lineColor = st.area.lineColor ?? theme.upColor;
-                this.emitPriceArea(b, bars, i0, i1, coords, pane, parseColor(st.area.topColor ?? lineColor), parseColor(st.area.bottomColor ?? 'rgba(0,0,0,0)'));
+                const lineColor = theme.terminalStyle === 'bloomberg' ? pc.line : (st.area.lineColor ?? theme.upColor);
+                this.emitPriceArea(b, bars, i0, i1, coords, pane, parseColor(pc.areaTop), parseColor(pc.areaBottom));
                 this.emitPriceLine(b, bars, i0, i1, coords, pane, parseColor(lineColor), st.area.width);
                 return;
             }
@@ -730,9 +736,7 @@ export class WebGL2Backend implements IRenderBackend {
                 this.emitBaseline(b, bars, i0, i1, coords, pane, scene, theme, dataW);
                 return;
             case 'columns': {
-                const up = st.columns.upColor ?? cssWithAlpha(theme.upColor, COLUMNS_FILL_ALPHA);
-                const down = st.columns.downColor ?? cssWithAlpha(theme.downColor, COLUMNS_FILL_ALPHA);
-                this.emitColumns(b, bars, i0, i1, coords, pane, up, down, barColors);
+                this.emitColumns(b, bars, i0, i1, coords, pane, pc.columnsUp, pc.columnsDown, barColors);
                 return;
             }
             default: // 'candles' + candle-drawn styles (a plugin style may fade candles to reveal its
@@ -900,13 +904,14 @@ export class WebGL2Backend implements IRenderBackend {
         const baseline = scene.baselinePriceFor(pane.scale);
         const baseY = coords.priceToY(baseline, pane.scale, pane.bounds);
         const bs = scene.style.baseline;
-        const topLineStr = bs.topLineColor ?? BASELINE_TOP_LINE;
-        const bottomLineStr = bs.bottomLineColor ?? BASELINE_BOTTOM_LINE;
+        const pc = resolveTerminalPriceColors(scene, theme);
+        const topLineStr = pc.baselineTopLine;
+        const bottomLineStr = pc.baselineBottomLine;
         const topLine = parseColor(topLineStr);
         const bottomLine = parseColor(bottomLineStr);
-        const topFill = parseColor(bs.topFillColor ?? cssWithAlpha(topLineStr, BASELINE_FILL_ALPHA));
+        const topFill = parseColor(theme.terminalStyle === 'bloomberg' ? pc.baselineTopFill : (bs.topFillColor ?? pc.baselineTopFill));
         const topFill2 = parseColor(bs.topFillColor2 ?? cssWithAlpha(topLineStr, BASELINE_FILL_ALPHA_FAR));
-        const bottomFill = parseColor(bs.bottomFillColor ?? cssWithAlpha(bottomLineStr, BASELINE_FILL_ALPHA));
+        const bottomFill = parseColor(theme.terminalStyle === 'bloomberg' ? pc.baselineBottomFill : (bs.bottomFillColor ?? pc.baselineBottomFill));
         const bottomFill2 = parseColor(bs.bottomFillColor2 ?? cssWithAlpha(bottomLineStr, BASELINE_FILL_ALPHA_FAR));
         const pts: Array<{ x: number; y: number }> = [];
         for (let i = Math.max(0, i0 - 1); i <= i1; i += 1) {
@@ -967,13 +972,7 @@ export class WebGL2Backend implements IRenderBackend {
         // A candle-based plugin style paints with its OWN cosmetics (unset keys inherit
         // the shared candles block); built-ins pass through untouched.
         const hollow = scene.priceStyle === 'hollow';
-        const paint = hollow
-            ? {
-                  up: scene.style.hollow.upColor ?? theme.upColor,
-                  down: scene.style.hollow.downColor ?? theme.downColor,
-                  candle: scene.style.hollow,
-              }
-            : effectiveCandlePaint(scene.style.candle, scene.candleOverride, theme.upColor, theme.downColor);
+        const paint = resolveTerminalCandlePaint(scene, theme, hollow);
         const byPrevClose = hollow && scene.style.hollow.colorByPrevClose;
         const up = paint.up;
         const down = paint.down;
@@ -1084,7 +1083,7 @@ export class WebGL2Backend implements IRenderBackend {
         }
     }
 
-    private emitSeries(b: Batch, spec: SeriesSpec, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, theme: VelaTheme, off = 0): void {
+    private emitSeries(b: Batch, spec: SeriesSpec, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, theme: VelaTheme, off = 0, slot = 0): void {
         // Off-pane series (legend/data-window-only readouts, hidden fill anchors) are
         // kept in the model for fills and readouts but never painted here.
         if (!seriesShownOn(spec, 'pane')) return;
@@ -1096,25 +1095,25 @@ export class WebGL2Backend implements IRenderBackend {
         switch (spec.kind) {
             case 'histogram':
             case 'columns':
-                this.emitHistogram(b, spec, pane, coords, i0, i1, off);
+                this.emitHistogram(b, spec, pane, coords, i0, i1, theme, off, slot);
                 break;
             case 'area':
-                this.emitArea(b, spec, pane, coords, i0, i1, off);
-                this.emitPolyline(b, spec, pane, coords, i0, i1, false, off);
+                this.emitArea(b, spec, pane, coords, i0, i1, theme, off, slot);
+                this.emitPolyline(b, spec, pane, coords, i0, i1, false, theme, off, slot);
                 break;
             case 'circles':
             case 'cross':
-                this.emitPointMarkers(b, spec, pane, coords, i0, i1, off);
+                this.emitPointMarkers(b, spec, pane, coords, i0, i1, theme, off, slot);
                 break;
             case 'step':
-                this.emitPolyline(b, spec, pane, coords, i0, i1, true, off);
+                this.emitPolyline(b, spec, pane, coords, i0, i1, true, theme, off, slot);
                 break;
             default:
-                this.emitPolyline(b, spec, pane, coords, i0, i1, false, off);
+                this.emitPolyline(b, spec, pane, coords, i0, i1, false, theme, off, slot);
         }
     }
 
-    private emitPolyline(b: Batch, s: LineLikeSeries, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, step: boolean, off = 0): void {
+    private emitPolyline(b: Batch, s: LineLikeSeries, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, step: boolean, theme: VelaTheme, off = 0, slot = 0): void {
         const w = Math.max(1, s.style.width);
         const hw = w / 2;
         const pattern = DASH[s.style.lineStyle] ?? null;
@@ -1131,7 +1130,7 @@ export class WebGL2Backend implements IRenderBackend {
             const y = coords.priceToY(p.value, pane.scale, pane.bounds);
             const px = coords.logicalToX(i - 1);
             const py = coords.priceToY(pv.value, pane.scale, pane.bounds);
-            const c = parseColor(p.color ?? s.style.color);
+            const c = parseColor(resolveTerminalPlotColor(p.color ?? s.style.color, theme, slot));
             if (step) {
                 b.dashedSeg(px, py, x, py, w, c, pattern);
                 b.dashedSeg(x, py, x, y, w, c, pattern);
@@ -1139,16 +1138,16 @@ export class WebGL2Backend implements IRenderBackend {
                 b.dashedSeg(px, py, x, y, w, c, pattern);
             }
             if (rounded) {
-                if (!have) b.circle(px, py, hw, parseColor(pv.color ?? s.style.color), segs); // cap at a run's start
+                if (!have) b.circle(px, py, hw, parseColor(resolveTerminalPlotColor(pv.color ?? s.style.color, theme, slot)), segs); // cap at a run's start
                 b.circle(x, y, hw, c, segs); // round join at this vertex (cap at a run's end)
             }
             have = true;
         }
     }
 
-    private emitArea(b: Batch, s: LineLikeSeries, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, off = 0): void {
+    private emitArea(b: Batch, s: LineLikeSeries, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, theme: VelaTheme, off = 0, slot = 0): void {
         const baseY = pane.bounds.top + pane.bounds.height;
-        const base = parseColor(s.style.color);
+        const base = parseColor(resolveTerminalPlotColor(s.style.color, theme, slot));
         // Per contiguous run: a baseline→line band with a top-color → transparent fade
         // (gradient via per-vertex alpha; matches the canvas2d minY→baseY gradient).
         let run: Array<{ x: number; y: number }> = [];
@@ -1184,7 +1183,7 @@ export class WebGL2Backend implements IRenderBackend {
         flush();
     }
 
-    private emitHistogram(b: Batch, s: LineLikeSeries, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, off = 0): void {
+    private emitHistogram(b: Batch, s: LineLikeSeries, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, theme: VelaTheme, off = 0, slot = 0): void {
         const spacing = coords.bodySpacing();
         const w = Math.max(1, (s.kind === 'columns' ? 0.7 : 0.8) * spacing);
         const half = w / 2;
@@ -1195,18 +1194,18 @@ export class WebGL2Backend implements IRenderBackend {
             if (!p || p.value === null) continue;
             const x = coords.logicalToX(i);
             const y = coords.priceToY(p.value, pane.scale, pane.bounds);
-            b.rect(x - half, Math.min(baseY, y), w, Math.max(1, Math.abs(y - baseY)), parseColor(p.color ?? s.style.color));
+            b.rect(x - half, Math.min(baseY, y), w, Math.max(1, Math.abs(y - baseY)), parseColor(resolveTerminalPlotColor(p.color ?? s.style.color, theme, slot)));
         }
     }
 
-    private emitPointMarkers(b: Batch, s: LineLikeSeries, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, off = 0): void {
+    private emitPointMarkers(b: Batch, s: LineLikeSeries, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, theme: VelaTheme, off = 0, slot = 0): void {
         const r = Math.max(1.5, s.style.width);
         for (let i = i0; i <= i1; i += 1) {
             const p = s.points[i - off];
             if (!p || p.value === null) continue;
             const x = coords.logicalToX(i);
             const y = coords.priceToY(p.value, pane.scale, pane.bounds);
-            const c = parseColor(p.color ?? s.style.color);
+            const c = parseColor(resolveTerminalPlotColor(p.color ?? s.style.color, theme, slot));
             if (s.kind === 'cross') {
                 b.seg(x - r, y, x + r, y, 1, c);
                 b.seg(x, y - r, x, y + r, 1, c);
@@ -1218,8 +1217,9 @@ export class WebGL2Backend implements IRenderBackend {
 
     private emitPlotCandles(b: Batch, s: CandleSeries, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, theme: VelaTheme, off = 0): void {
         const spacing = coords.bodySpacing();
-        const up = s.style?.up ?? theme.upColor;
-        const down = s.style?.down ?? theme.downColor;
+        const isBbg = theme.terminalStyle === 'bloomberg';
+        const up = isBbg ? BBG_UP : (s.style?.up ?? theme.upColor);
+        const down = isBbg ? BBG_DOWN : (s.style?.down ?? theme.downColor);
         const isBar = s.kind === 'bar';
         const half = Math.max(0.5, Math.floor(spacing * 0.7) / 2);
         const tickW = Math.max(1, Math.round(spacing * 0.35));
@@ -1227,7 +1227,9 @@ export class WebGL2Backend implements IRenderBackend {
             const bar = s.bars[i - off];
             if (!bar || !Number.isFinite(bar.open + bar.high + bar.low + bar.close)) continue;
             const bc: CandleBarColor | null | undefined = s.barColors?.[i - off];
-            const body = parseColor(bc?.color ?? (bar.close >= bar.open ? up : down));
+            const rawBody = bc?.color ?? (bar.close >= bar.open ? up : down);
+            const resolvedBody = bc?.color && isBbg ? resolveTerminalPlotColor(rawBody, theme, 0) : rawBody;
+            const body = parseColor(resolvedBody);
             const x = Math.round(coords.logicalToX(i));
             const hY = coords.priceToY(bar.high, pane.scale, pane.bounds);
             const lY = coords.priceToY(bar.low, pane.scale, pane.bounds);
@@ -1241,12 +1243,13 @@ export class WebGL2Backend implements IRenderBackend {
             }
             const wDev = Math.max(1, Math.round(wickWidth(spacing) * coords.dpr));
             const wx = (Math.round(x * coords.dpr) - (wDev >> 1)) / coords.dpr;
-            b.rect(wx, hY, wDev / coords.dpr, lY - hY, parseColor(bc?.wickColor ?? bc?.color ?? (bar.close >= bar.open ? up : down)));
+            const wickCol = bc?.wickColor ? resolveTerminalPlotColor(bc.wickColor, theme, 0) : resolvedBody;
+            b.rect(wx, hY, wDev / coords.dpr, lY - hY, parseColor(wickCol));
             const top = Math.min(oY, cY);
             const h = Math.max(1, Math.abs(cY - oY));
             b.rect(x - half, top, half * 2, h, body);
             if (bc?.borderColor) {
-                const bord = parseColor(bc.borderColor);
+                const bord = parseColor(resolveTerminalPlotColor(bc.borderColor, theme, 0));
                 b.rect(x - half, top, half * 2, 1, bord);
                 b.rect(x - half, top + h - 1, half * 2, 1, bord);
                 b.rect(x - half, top, 1, h, bord);
@@ -1258,7 +1261,7 @@ export class WebGL2Backend implements IRenderBackend {
     private emitHline(b: Batch, pl: PriceLine, pane: PaneNode, coords: CoordinateSystem, dataW: number, theme: VelaTheme): void {
         const y = Math.round(coords.priceToY(pl.price, pane.scale, pane.bounds));
         if (y < pane.bounds.top || y > pane.bounds.top + pane.bounds.height) return;
-        b.dashedSeg(0, y, dataW, y, pl.width ?? 1, parseColor(pl.color ?? theme.textColor), DASH[pl.lineStyle ?? 'solid'] ?? null);
+        b.dashedSeg(0, y, dataW, y, pl.width ?? 1, parseColor(resolveTerminalPlotColor(pl.color ?? theme.textColor, theme, 0)), DASH[pl.lineStyle ?? 'solid'] ?? null);
     }
 }
 
@@ -1298,7 +1301,7 @@ function findPoints(model: IndicatorModel, seriesId: string): LineLikeSeries['po
 
 const EMPTY_BARCOLORS: ReadonlyMap<number, string> = new Map();
 
-function mergeBarColors(indicators: Map<string, IndicatorModel>): ReadonlyMap<number, string> {
+function mergeBarColors(indicators: Map<string, IndicatorModel>, theme: VelaTheme): ReadonlyMap<number, string> {
     let any = false;
     for (const m of indicators.values()) {
         if (m.barColors && m.barColors.length > 0) {
@@ -1309,7 +1312,7 @@ function mergeBarColors(indicators: Map<string, IndicatorModel>): ReadonlyMap<nu
     if (!any) return EMPTY_BARCOLORS;
     const map = new Map<number, string>();
     for (const m of indicators.values()) {
-        if (m.barColors) for (const bc of m.barColors) map.set(bc.time, bc.color);
+        if (m.barColors) for (const bc of m.barColors) map.set(bc.time, resolveTerminalPlotColor(bc.color, theme, 0));
     }
     return map;
 }

@@ -254,18 +254,22 @@ export function statuslineInkOf(renderer: RendererReads, priceStyle: string): [s
           }
         | null
         | undefined;
+    const isBbg = renderer.get('terminalStyle') === 'bloomberg';
+    const bbgUp = '#00e676'; // palette-exempt: Bloomberg institutional bullish ink
+    const bbgDown = '#ff3b30'; // palette-exempt: Bloomberg institutional bearish ink
+    const bbgAmber = '#ff9e1b'; // palette-exempt: Bloomberg primary series line ink
     const c = (v: unknown): string | null => (typeof v === 'string' ? v : null);
     switch (priceStyle) {
         case 'bars':
-            return [c(cfg?.bars?.upColor), c(cfg?.bars?.downColor), null, 'ohlc'];
+            return isBbg ? [bbgUp, bbgDown, null, 'ohlc'] : [c(cfg?.bars?.upColor), c(cfg?.bars?.downColor), null, 'ohlc'];
         case 'line':
         case 'linemarkers':
         case 'stepline': {
-            const v = c(cfg?.line?.color);
+            const v = isBbg ? bbgAmber : c(cfg?.line?.color);
             return [v, v, null, 'value'];
         }
         case 'area': {
-            const v = c(cfg?.area?.lineColor);
+            const v = isBbg ? bbgAmber : c(cfg?.area?.lineColor);
             return [v, v, null, 'value'];
         }
         case 'baseline': {
@@ -274,7 +278,9 @@ export function statuslineInkOf(renderer: RendererReads, priceStyle: string): [s
                 const level = Number(renderer.get('baselinePrice'));
                 return Number.isFinite(level) ? bar.close >= level : bar.close >= bar.open;
             };
-            return [c(cfg?.baseline?.topLineColor), c(cfg?.baseline?.bottomLineColor), isUp, 'value'];
+            return isBbg
+                ? [bbgUp, bbgDown, isUp, 'value']
+                : [c(cfg?.baseline?.topLineColor), c(cfg?.baseline?.bottomLineColor), isUp, 'value'];
         }
         case 'columns': {
             // Resolved per render: the previous close follows the bar the readout shows. The
@@ -285,7 +291,7 @@ export function statuslineInkOf(renderer: RendererReads, priceStyle: string): [s
             };
             // Text in the columns' translucent wash would read faint: the readout wears it opaque.
             const solid = (v: unknown): string | null => (typeof v === 'string' ? withAlpha(v, 1) : null);
-            return [solid(cfg?.columns?.upColor), solid(cfg?.columns?.downColor), isUp, 'value'];
+            return isBbg ? [bbgUp, bbgDown, isUp, 'value'] : [solid(cfg?.columns?.upColor), solid(cfg?.columns?.downColor), isUp, 'value'];
         }
         case 'hollow': {
             const byPrev = cfg?.hollow?.colorByPrevClose !== false;
@@ -295,10 +301,10 @@ export function statuslineInkOf(renderer: RendererReads, priceStyle: string): [s
                       return typeof prev === 'number' && Number.isFinite(prev) ? bar.close >= prev : bar.close >= bar.open;
                   }
                 : null;
-            return [c(cfg?.hollow?.upColor), c(cfg?.hollow?.downColor), isUp, 'ohlc'];
+            return isBbg ? [bbgUp, bbgDown, isUp, 'ohlc'] : [c(cfg?.hollow?.upColor), c(cfg?.hollow?.downColor), isUp, 'ohlc'];
         }
         default:
-            return [c(cfg?.candles?.upColor), c(cfg?.candles?.downColor), null, 'ohlc'];
+            return isBbg ? [bbgUp, bbgDown, null, 'ohlc'] : [c(cfg?.candles?.upColor), c(cfg?.candles?.downColor), null, 'ohlc'];
     }
 }
 

@@ -7,7 +7,8 @@ import { isLineLikeSeries, seriesShownOn } from '../../../core/model/series';
 import type { CoordinateSystem } from '../core/CoordinateSystem';
 import type { SceneGraph, PaneNode } from '../core/SceneGraph';
 import { candleTier, wickWidth, candleGeometry, snapY, aggregateCandleColumns, candleStickExtent, candleStickColor } from './candle-lod';
-import { BASELINE_TOP_LINE, BASELINE_BOTTOM_LINE, BASELINE_FILL_ALPHA, BASELINE_FILL_ALPHA_FAR, COLUMNS_FILL_ALPHA, withAlpha, effectiveCandlePaint } from '../core/chartConfig';
+import { BASELINE_FILL_ALPHA_FAR, withAlpha } from '../core/chartConfig';
+import { resolveTerminalPlotColor, resolveTerminalPriceColors, resolveTerminalCandlePaint, BBG_UP, BBG_DOWN } from '../core/terminalPalette';
 import { lineMarkerRadius, lineMarkersVisible, columnIsUp, columnGeometry, snapStroke, closeRuns, stepVertices } from './close-styles';
 import type { IRenderBackend } from './IRenderBackend';
 import { beginPlotFrame } from '../core/plotDirection';
@@ -60,7 +61,7 @@ export class Canvas2dBackend implements IRenderBackend {
         // forward), so they paint through the visible right whitespace too.
         const s1 = Math.max(i1, Math.ceil(vr.to));
 
-        const barColorMap = mergeBarColors(scene.indicators);
+        const barColorMap = mergeBarColors(scene.indicators, theme);
         const panes = scene.orderedPanes();
 
         // Session highlights + the grid paint on the renderer's BACKDROP canvas, below
@@ -130,8 +131,11 @@ export class Canvas2dBackend implements IRenderBackend {
                 // Fills paint at the model's z slot, under its own series — a band between
                 // two plots sits behind the plot lines, and the whole model moves as one
                 // unit when its object-tree row is reordered.
-                for (const f of m.fills) if (f.overlay !== true) this.drawFill(ctx, m, f, mp, coords, i0, s1, off);
-                for (const s of m.series) if (s.overlay !== true) this.drawSeries(ctx, s, mp, coords, i0, s1, theme, off);
+                for (const f of m.fills) if (f.overlay !== true) this.drawFill(ctx, m, f, mp, coords, i0, s1, theme, off);
+                let sIdx = 0;
+                for (const s of m.series) {
+                    if (s.overlay !== true) this.drawSeries(ctx, s, mp, coords, i0, s1, theme, off, sIdx++);
+                }
             }
             if (drawCandles && !candleDrawn) {
                 drawSlicesUpTo(scene.candleZ);
@@ -145,11 +149,14 @@ export class Canvas2dBackend implements IRenderBackend {
                 ctx.globalAlpha = this.modelAlpha;
                 for (const m of scene.indicators.values()) {
                     const off = scene.offsetOf(m.id);
-                    for (const f of m.fills) if (f.overlay === true) this.drawFill(ctx, m, f, pane, coords, i0, s1, off);
+                    for (const f of m.fills) if (f.overlay === true) this.drawFill(ctx, m, f, pane, coords, i0, s1, theme, off);
                 }
                 for (const m of scene.indicators.values()) {
                     const off = scene.offsetOf(m.id);
-                    for (const s of m.series) if (s.overlay === true) this.drawSeries(ctx, s, pane, coords, i0, s1, theme, off);
+                    let fIdx = 0;
+                    for (const s of m.series) {
+                        if (s.overlay === true) this.drawSeries(ctx, s, pane, coords, i0, s1, theme, off, fIdx++);
+                    }
                 }
             }
             // Stack-top slices: the topmost indicator's drawings, force_overlay drawings,
@@ -190,25 +197,25 @@ export class Canvas2dBackend implements IRenderBackend {
         if (scene.basePainting === 'none') return; // plugin style fully replaces the price series
         const bars = scene.bars;
         const st = scene.style;
+        const pc = resolveTerminalPriceColors(scene, theme);
         switch (scene.priceStyle) {
             case 'bars':
-                this.drawBars(ctx, bars, i0, i1, coords, pane, st.bars.upColor ?? theme.upColor, st.bars.downColor ?? theme.downColor, barColors);
+                this.drawBars(ctx, bars, i0, i1, coords, pane, pc.up, pc.down, barColors);
                 return;
             case 'line':
-                this.drawPriceLine(ctx, bars, i0, i1, coords, pane, st.line.color ?? theme.upColor, st.line.width);
+                this.drawPriceLine(ctx, bars, i0, i1, coords, pane, pc.line, st.line.width);
                 return;
             case 'linemarkers': {
-                const color = st.line.color ?? theme.upColor;
-                this.drawPriceLine(ctx, bars, i0, i1, coords, pane, color, st.line.width);
-                this.drawLineMarkers(ctx, bars, i0, i1, coords, pane, color, st.line.width);
+                this.drawPriceLine(ctx, bars, i0, i1, coords, pane, pc.line, st.line.width);
+                this.drawLineMarkers(ctx, bars, i0, i1, coords, pane, pc.line, st.line.width);
                 return;
             }
             case 'stepline':
-                this.drawStepLine(ctx, bars, i0, i1, coords, pane, st.line.color ?? theme.upColor, st.line.width);
+                this.drawStepLine(ctx, bars, i0, i1, coords, pane, pc.line, st.line.width);
                 return;
             case 'area': {
-                const lineColor = st.area.lineColor ?? theme.upColor;
-                this.drawPriceArea(ctx, bars, i0, i1, coords, pane, st.area.topColor ?? lineColor, st.area.bottomColor ?? 'rgba(0,0,0,0)');
+                const lineColor = theme.terminalStyle === 'bloomberg' ? pc.line : (st.area.lineColor ?? theme.upColor);
+                this.drawPriceArea(ctx, bars, i0, i1, coords, pane, pc.areaTop, pc.areaBottom);
                 this.drawPriceLine(ctx, bars, i0, i1, coords, pane, lineColor, st.area.width);
                 return;
             }
@@ -216,9 +223,7 @@ export class Canvas2dBackend implements IRenderBackend {
                 this.drawBaseline(ctx, bars, i0, i1, coords, pane, scene, theme, dataW);
                 return;
             case 'columns': {
-                const up = st.columns.upColor ?? withAlpha(theme.upColor, COLUMNS_FILL_ALPHA);
-                const down = st.columns.downColor ?? withAlpha(theme.downColor, COLUMNS_FILL_ALPHA);
-                this.drawColumns(ctx, bars, i0, i1, coords, pane, up, down, barColors);
+                this.drawColumns(ctx, bars, i0, i1, coords, pane, pc.columnsUp, pc.columnsDown, barColors);
                 return;
             }
             default: // 'candles' + candle-drawn styles (a plugin style may fade candles to reveal its
@@ -416,11 +421,12 @@ export class Canvas2dBackend implements IRenderBackend {
         const top = pane.bounds.top;
         const bottom = pane.bounds.top + pane.bounds.height;
         const bs = scene.style.baseline;
-        const topLine = bs.topLineColor ?? BASELINE_TOP_LINE;
-        const bottomLine = bs.bottomLineColor ?? BASELINE_BOTTOM_LINE;
-        const topFill = bs.topFillColor ?? withAlpha(topLine, BASELINE_FILL_ALPHA);
+        const pc = resolveTerminalPriceColors(scene, theme);
+        const topLine = pc.baselineTopLine;
+        const bottomLine = pc.baselineBottomLine;
+        const topFill = theme.terminalStyle === 'bloomberg' ? pc.baselineTopFill : (bs.topFillColor ?? pc.baselineTopFill);
         const topFill2 = bs.topFillColor2 ?? withAlpha(topLine, BASELINE_FILL_ALPHA_FAR);
-        const bottomFill = bs.bottomFillColor ?? withAlpha(bottomLine, BASELINE_FILL_ALPHA);
+        const bottomFill = theme.terminalStyle === 'bloomberg' ? pc.baselineBottomFill : (bs.bottomFillColor ?? pc.baselineBottomFill);
         const bottomFill2 = bs.bottomFillColor2 ?? withAlpha(bottomLine, BASELINE_FILL_ALPHA_FAR);
         const pts: Array<{ x: number; y: number }> = [];
         for (let i = Math.max(0, i0 - 1); i <= i1; i += 1) {
@@ -519,13 +525,7 @@ export class Canvas2dBackend implements IRenderBackend {
         // A candle-based plugin style paints with its OWN cosmetics (unset keys inherit
         // the shared candles block); built-ins pass through untouched.
         const hollow = scene.priceStyle === 'hollow';
-        const paint = hollow
-            ? {
-                  up: scene.style.hollow.upColor ?? theme.upColor,
-                  down: scene.style.hollow.downColor ?? theme.downColor,
-                  candle: scene.style.hollow,
-              }
-            : effectiveCandlePaint(scene.style.candle, scene.candleOverride, theme.upColor, theme.downColor);
+        const paint = resolveTerminalCandlePaint(scene, theme, hollow);
         const byPrevClose = hollow && scene.style.hollow.colorByPrevClose;
         const cs = paint.candle;
         // Too thin for a body, the stick IS the candle: it spans whatever part is still
@@ -662,7 +662,7 @@ export class Canvas2dBackend implements IRenderBackend {
         }
     }
 
-    private drawSeries(ctx: CanvasRenderingContext2D, spec: SeriesSpec, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, theme: VelaTheme, off = 0): void {
+    private drawSeries(ctx: CanvasRenderingContext2D, spec: SeriesSpec, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, theme: VelaTheme, off = 0, slot = 0): void {
         // Off-pane series (legend/data-window-only readouts, hidden fill anchors) are
         // kept in the model for fills and readouts but never painted here.
         if (!seriesShownOn(spec, 'pane')) return;
@@ -674,25 +674,25 @@ export class Canvas2dBackend implements IRenderBackend {
         switch (spec.kind) {
             case 'histogram':
             case 'columns':
-                this.drawHistogram(ctx, spec, pane, coords, i0, i1, off);
+                this.drawHistogram(ctx, spec, pane, coords, i0, i1, theme, off, slot);
                 break;
             case 'area':
-                this.drawArea(ctx, spec, pane, coords, i0, i1, off);
-                this.drawPolyline(ctx, spec, pane, coords, i0, i1, false, off);
+                this.drawArea(ctx, spec, pane, coords, i0, i1, theme, off, slot);
+                this.drawPolyline(ctx, spec, pane, coords, i0, i1, false, theme, off, slot);
                 break;
             case 'circles':
             case 'cross':
-                this.drawPointMarkers(ctx, spec, pane, coords, i0, i1, off);
+                this.drawPointMarkers(ctx, spec, pane, coords, i0, i1, theme, off, slot);
                 break;
             case 'step':
-                this.drawPolyline(ctx, spec, pane, coords, i0, i1, true, off);
+                this.drawPolyline(ctx, spec, pane, coords, i0, i1, true, theme, off, slot);
                 break;
             default:
-                this.drawPolyline(ctx, spec, pane, coords, i0, i1, false, off);
+                this.drawPolyline(ctx, spec, pane, coords, i0, i1, false, theme, off, slot);
         }
     }
 
-    private drawPolyline(ctx: CanvasRenderingContext2D, s: LineLikeSeries, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, step: boolean, off = 0): void {
+    private drawPolyline(ctx: CanvasRenderingContext2D, s: LineLikeSeries, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, step: boolean, theme: VelaTheme, off = 0, slot = 0): void {
         ctx.lineWidth = Math.max(1, s.style.width);
         ctx.lineJoin = 'round';
         setDash(ctx, s.style.lineStyle);
@@ -714,7 +714,7 @@ export class Canvas2dBackend implements IRenderBackend {
                 prevX = coords.logicalToX(i - 1);
                 prevY = coords.priceToY(pv.value, pane.scale, pane.bounds);
             }
-            ctx.strokeStyle = p.color ?? s.style.color;
+            ctx.strokeStyle = resolveTerminalPlotColor(p.color ?? s.style.color, theme, slot);
             ctx.beginPath();
             ctx.moveTo(prevX, prevY);
             if (step) {
@@ -731,8 +731,9 @@ export class Canvas2dBackend implements IRenderBackend {
         setDash(ctx, 'solid');
     }
 
-    private drawArea(ctx: CanvasRenderingContext2D, s: LineLikeSeries, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, off = 0): void {
+    private drawArea(ctx: CanvasRenderingContext2D, s: LineLikeSeries, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, theme: VelaTheme, off = 0, slot = 0): void {
         const baseY = pane.bounds.top + pane.bounds.height;
+        const areaTop = resolveTerminalPlotColor(s.style.color, theme, slot);
         // One filled polygon per contiguous non-null run (breaks on gaps, like the
         // line overlay + AreaSeries), with a top-color → transparent vertical fade.
         let pts: Array<{ x: number; y: number }> = [];
@@ -740,7 +741,7 @@ export class Canvas2dBackend implements IRenderBackend {
         const flush = (): void => {
             if (pts.length === 0) return;
             const g = ctx.createLinearGradient(0, minY, 0, baseY);
-            g.addColorStop(0, s.style.color);
+            g.addColorStop(0, areaTop);
             g.addColorStop(1, 'rgba(0,0,0,0)');
             ctx.fillStyle = g;
             ctx.beginPath();
@@ -766,7 +767,7 @@ export class Canvas2dBackend implements IRenderBackend {
         flush();
     }
 
-    private drawHistogram(ctx: CanvasRenderingContext2D, s: LineLikeSeries, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, off = 0): void {
+    private drawHistogram(ctx: CanvasRenderingContext2D, s: LineLikeSeries, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, theme: VelaTheme, off = 0, slot = 0): void {
         const spacing = coords.bodySpacing();
         const w = Math.max(1, (s.kind === 'columns' ? 0.7 : 0.8) * spacing);
         const half = w / 2;
@@ -777,20 +778,21 @@ export class Canvas2dBackend implements IRenderBackend {
             if (!p || p.value === null) continue;
             const x = coords.logicalToX(i);
             const y = coords.priceToY(p.value, pane.scale, pane.bounds);
-            ctx.fillStyle = p.color ?? s.style.color;
+            ctx.fillStyle = resolveTerminalPlotColor(p.color ?? s.style.color, theme, slot);
             ctx.fillRect(x - half, Math.min(baseY, y), w, Math.max(1, Math.abs(y - baseY)));
         }
     }
 
-    private drawPointMarkers(ctx: CanvasRenderingContext2D, s: LineLikeSeries, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, off = 0): void {
+    private drawPointMarkers(ctx: CanvasRenderingContext2D, s: LineLikeSeries, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, theme: VelaTheme, off = 0, slot = 0): void {
         const r = Math.max(1.5, s.style.width);
         for (let i = i0; i <= i1; i += 1) {
             const p = s.points[i - off];
             if (!p || p.value === null) continue;
             const x = coords.logicalToX(i);
             const y = coords.priceToY(p.value, pane.scale, pane.bounds);
-            ctx.strokeStyle = p.color ?? s.style.color;
-            ctx.fillStyle = p.color ?? s.style.color;
+            const mkColor = resolveTerminalPlotColor(p.color ?? s.style.color, theme, slot);
+            ctx.strokeStyle = mkColor;
+            ctx.fillStyle = mkColor;
             if (s.kind === 'cross') {
                 ctx.lineWidth = 1;
                 ctx.beginPath();
@@ -809,8 +811,9 @@ export class Canvas2dBackend implements IRenderBackend {
 
     private drawPlotCandles(ctx: CanvasRenderingContext2D, s: CandleSeries, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, theme: VelaTheme, off = 0): void {
         const spacing = coords.bodySpacing();
-        const up = s.style?.up ?? theme.upColor;
-        const down = s.style?.down ?? theme.downColor;
+        const isBbg = theme.terminalStyle === 'bloomberg';
+        const up = isBbg ? BBG_UP : (s.style?.up ?? theme.upColor);
+        const down = isBbg ? BBG_DOWN : (s.style?.down ?? theme.downColor);
         const isBar = s.kind === 'bar';
         const half = Math.max(0.5, Math.floor(spacing * 0.7) / 2);
         const tickW = Math.max(1, Math.round(spacing * 0.35));
@@ -818,7 +821,8 @@ export class Canvas2dBackend implements IRenderBackend {
             const b = s.bars[i - off];
             if (!b || !Number.isFinite(b.open + b.high + b.low + b.close)) continue;
             const bc: CandleBarColor | null | undefined = s.barColors?.[i - off];
-            const body = bc?.color ?? (b.close >= b.open ? up : down);
+            const rawBody = bc?.color ?? (b.close >= b.open ? up : down);
+            const body = bc?.color && isBbg ? resolveTerminalPlotColor(rawBody, theme, 0) : rawBody;
             const x = Math.round(coords.logicalToX(i)) + 0.5;
             const hY = coords.priceToY(b.high, pane.scale, pane.bounds);
             const lY = coords.priceToY(b.low, pane.scale, pane.bounds);
@@ -838,7 +842,7 @@ export class Canvas2dBackend implements IRenderBackend {
                 ctx.stroke();
                 continue;
             }
-            ctx.strokeStyle = bc?.wickColor ?? body;
+            ctx.strokeStyle = bc?.wickColor ? resolveTerminalPlotColor(bc.wickColor, theme, 0) : body;
             ctx.lineWidth = wickWidth(spacing);
             ctx.beginPath();
             ctx.moveTo(x, hY);
@@ -847,13 +851,13 @@ export class Canvas2dBackend implements IRenderBackend {
             ctx.fillStyle = body;
             ctx.fillRect(x - half, Math.min(oY, cY), half * 2, Math.max(1, Math.abs(cY - oY)));
             if (bc?.borderColor) {
-                ctx.strokeStyle = bc.borderColor;
+                ctx.strokeStyle = resolveTerminalPlotColor(bc.borderColor, theme, 0);
                 ctx.strokeRect(x - half, Math.min(oY, cY), half * 2, Math.max(1, Math.abs(cY - oY)));
             }
         }
     }
 
-    private drawFill(ctx: CanvasRenderingContext2D, model: IndicatorModel, fill: Fill, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, off = 0): void {
+    private drawFill(ctx: CanvasRenderingContext2D, model: IndicatorModel, fill: Fill, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, theme: VelaTheme, off = 0): void {
         const from = findPoints(model, fill.fromSeriesId);
         const to = findPoints(model, fill.toSeriesId);
         if (!from || !to) return;
@@ -883,23 +887,25 @@ export class Canvas2dBackend implements IRenderBackend {
             // run-head convention — keying off i would shift colours/gradient by 1 bar).
             const grad = fill.gradient?.[i - 1 - off];
             if (grad) {
+                const topCol = resolveTerminalPlotColor(grad.topColor, theme, 0);
+                const botCol = resolveTerminalPlotColor(grad.bottomColor, theme, 1);
                 const yTop = coords.priceToY(grad.topValue, pane.scale, pane.bounds);
                 const yBot0 = coords.priceToY(grad.bottomValue, pane.scale, pane.bounds);
                 const yBot = yBot0 === yTop ? yTop + 1 : yBot0;
-                if (!gObj || yTop !== gTop || yBot !== gBot || grad.topColor !== gTC || grad.bottomColor !== gBC) {
+                if (!gObj || yTop !== gTop || yBot !== gBot || topCol !== gTC || botCol !== gBC) {
                     gObj = ctx.createLinearGradient(0, yTop, 0, yBot);
-                    gObj.addColorStop(0, grad.topColor);
-                    gObj.addColorStop(1, grad.bottomColor);
+                    gObj.addColorStop(0, topCol);
+                    gObj.addColorStop(1, botCol);
                     gTop = yTop;
                     gBot = yBot;
-                    gTC = grad.topColor;
-                    gBC = grad.bottomColor;
+                    gTC = topCol;
+                    gBC = botCol;
                 }
                 ctx.fillStyle = gObj;
             } else {
-                const color = fill.colors ? fill.colors[i - 1 - off] : fill.color;
-                if (!color) continue;
-                ctx.fillStyle = color;
+                const raw = fill.colors ? fill.colors[i - 1 - off] : fill.color;
+                if (!raw) continue;
+                ctx.fillStyle = resolveTerminalPlotColor(raw, theme, 0);
             }
             ctx.beginPath();
             ctx.moveTo(xPrev, tPrev);
@@ -922,7 +928,7 @@ export class Canvas2dBackend implements IRenderBackend {
     private drawHline(ctx: CanvasRenderingContext2D, pl: PriceLine, pane: PaneNode, coords: CoordinateSystem, dataW: number, theme: VelaTheme): void {
         const y = Math.round(coords.priceToY(pl.price, pane.scale, pane.bounds)) + 0.5;
         if (y < pane.bounds.top || y > pane.bounds.top + pane.bounds.height) return;
-        ctx.strokeStyle = pl.color ?? theme.textColor;
+        ctx.strokeStyle = resolveTerminalPlotColor(pl.color ?? theme.textColor, theme, 0);
         ctx.lineWidth = pl.width ?? 1;
         setDash(ctx, pl.lineStyle ?? 'solid');
         ctx.beginPath();
@@ -946,7 +952,7 @@ function findPoints(model: IndicatorModel, seriesId: string): LineLikeSeries['po
 
 const EMPTY_BARCOLORS: ReadonlyMap<number, string> = new Map();
 
-function mergeBarColors(indicators: Map<string, IndicatorModel>): ReadonlyMap<number, string> {
+function mergeBarColors(indicators: Map<string, IndicatorModel>, theme: VelaTheme): ReadonlyMap<number, string> {
     // Common case (no barcolor() anywhere) → shared empty map, no per-frame alloc.
     let any = false;
     for (const m of indicators.values()) {
@@ -958,7 +964,7 @@ function mergeBarColors(indicators: Map<string, IndicatorModel>): ReadonlyMap<nu
     if (!any) return EMPTY_BARCOLORS;
     const map = new Map<number, string>();
     for (const m of indicators.values()) {
-        if (m.barColors) for (const bc of m.barColors) map.set(bc.time, bc.color);
+        if (m.barColors) for (const bc of m.barColors) map.set(bc.time, resolveTerminalPlotColor(bc.color, theme, 0));
     }
     return map;
 }

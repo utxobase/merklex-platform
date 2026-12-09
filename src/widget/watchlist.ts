@@ -9,6 +9,7 @@ import type { Vela } from '../Vela';
 import type { SymbolDescriptor } from '../core/ports/DataProvider';
 import { registerIcon, iconEl } from '@luxalgo/vela-ui/icons';
 import { injectChromeStyles } from '../ui/chromeStyles';
+import { attachDockMagnify, type DockMagnifyHandle } from '../ui/dockMagnify';
 import { css } from '@luxalgo/vela-ui/css';
 import { t } from '@luxalgo/vela-ui/t';
 import { tickerIconEl, baseOf } from './symbol-icon';
@@ -308,6 +309,7 @@ const CSS_TEXT = css`@layer vela.chrome {
     gap: 0;
     min-height: 44px;
     padding: 0 0 0 10px;
+    overflow: visible;
     cursor: pointer;
     transition: background 80ms ease;
 }
@@ -324,6 +326,7 @@ const CSS_TEXT = css`@layer vela.chrome {
     gap: 9px;
     padding: 6px 8px 6px 0;
 }
+.vela-wl-symcell[data-dock-mag='1'] { position: relative; }
 .vela-wl-star {
     all: unset;
     box-sizing: border-box;
@@ -593,6 +596,144 @@ type SortKey = 'none' | 'symbol' | 'price' | 'volume' | 'change';
 type SortDir = 'asc' | 'desc';
 
 export const WATCHLIST_TITLE = TEXT.title;
+export const WATCHLIST_CHANGE_EVENT = 'vela:watchlist-changed';
+const WATCHLIST_STORAGE_KEY = 'vela-watchlist';
+const LEGACY_FAVORITES_KEY = 'vela-symbol-favorites-v1';
+
+interface StoredWatchlistState {
+    sections: WatchlistSection[];
+    favorites: string[];
+    activeSectionId: string;
+}
+
+function defaultEnglishSections(): WatchlistSection[] {
+    return DEFAULT_SECTIONS.map((s) => ({
+        id: s.id,
+        name: s.id === 'crypto' ? 'Crypto' : s.id === 'stocks' ? 'Stocks' : 'Metals',
+        tickers: [...s.tickers],
+    }));
+}
+
+function readLegacyFavorites(): string[] {
+    try {
+        if (typeof localStorage === 'undefined' || typeof localStorage.getItem !== 'function') return [];
+        const raw = localStorage.getItem(LEGACY_FAVORITES_KEY);
+        if (!raw) return [];
+        const arr = JSON.parse(raw);
+        return Array.isArray(arr)
+            ? [...new Set(arr.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim().toUpperCase()))]
+            : [];
+    } catch {
+        return [];
+    }
+}
+
+export function readWatchlistStore(): StoredWatchlistState {
+    const legacyFavs = readLegacyFavorites();
+    try {
+        if (typeof localStorage === 'undefined' || typeof localStorage.getItem !== 'function') {
+            return { sections: defaultEnglishSections(), favorites: legacyFavs, activeSectionId: 'crypto' };
+        }
+        const raw = localStorage.getItem(WATCHLIST_STORAGE_KEY);
+        if (!raw) {
+            return { sections: defaultEnglishSections(), favorites: legacyFavs, activeSectionId: 'crypto' };
+        }
+        const parsed = JSON.parse(raw) as {
+            sections?: WatchlistSection[];
+            tickers?: string[];
+            favorites?: unknown;
+            activeSectionId?: string;
+        };
+        let sections: WatchlistSection[] = defaultEnglishSections();
+        if (Array.isArray(parsed.sections) && parsed.sections.length > 0) {
+            const valid = parsed.sections.filter(
+                (s) => s && typeof s.id === 'string' && typeof s.name === 'string' && Array.isArray(s.tickers),
+            );
+            if (valid.length > 0) sections = valid.map((s) => ({ ...s, tickers: [...s.tickers] }));
+        } else if (Array.isArray(parsed.tickers)) {
+            sections[0]!.tickers = [...new Set(parsed.tickers)];
+        }
+        const favorites = Array.isArray(parsed.favorites)
+            ? [...new Set(parsed.favorites.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).map((t) => t.trim().toUpperCase()))]
+            : legacyFavs;
+        const activeSectionId =
+            typeof parsed.activeSectionId === 'string' && sections.some((s) => s.id === parsed.activeSectionId)
+                ? parsed.activeSectionId
+                : (sections[0]?.id ?? 'crypto');
+        return { sections, favorites, activeSectionId };
+    } catch {
+        return { sections: defaultEnglishSections(), favorites: legacyFavs, activeSectionId: 'crypto' };
+    }
+}
+
+export function writeWatchlistStore(state: StoredWatchlistState, doc?: Document): void {
+    try {
+        if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+            localStorage.setItem(WATCHLIST_STORAGE_KEY, JSON.stringify(state));
+            localStorage.setItem(LEGACY_FAVORITES_KEY, JSON.stringify(state.favorites));
+        }
+        const win = doc?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+        if (win && typeof win.dispatchEvent === 'function' && typeof CustomEvent !== 'undefined') {
+            win.dispatchEvent(new CustomEvent(WATCHLIST_CHANGE_EVENT, { detail: { favorites: state.favorites } }));
+        }
+    } catch {
+        /* ignore storage / event errors */
+    }
+}
+
+/** Return the ordered list of favorited watchlist tickers stored in localStorage. */
+export function listWatchlistFavoriteTickers(): string[] {
+    return readWatchlistStore().favorites;
+}
+
+/** Return the flat list of unique uppercase tickers currently saved in Watchlist sections. */
+export function listWatchlistTickers(): string[] {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const sec of readWatchlistStore().sections) {
+        for (const t of sec.tickers) {
+            const upper = t.trim().toUpperCase();
+            if (!upper || seen.has(upper)) continue;
+            seen.add(upper);
+            out.push(upper);
+        }
+    }
+    return out;
+}
+
+/** Add or remove a ticker from the active Watchlist section (returns whether it is now in the watchlist). */
+export function toggleWatchlistTicker(rawTicker: string, doc?: Document): boolean {
+    const upper = rawTicker.trim().toUpperCase();
+    if (!upper) return false;
+    const state = readWatchlistStore();
+    const present = state.sections.some((sec) => sec.tickers.some((t) => t.trim().toUpperCase() === upper));
+    if (present) {
+        for (const sec of state.sections) {
+            sec.tickers = sec.tickers.filter((t) => t.trim().toUpperCase() !== upper);
+        }
+        writeWatchlistStore(state, doc);
+        return false;
+    }
+    const target = state.sections.find((s) => s.id === state.activeSectionId) ?? state.sections[0];
+    if (target) {
+        target.tickers.push(upper);
+        target.collapsed = false;
+    }
+    writeWatchlistStore(state, doc);
+    return true;
+}
+
+/** Set or toggle a ticker's favorite state in unified ordered Watchlist storage (syncs marquee order). */
+export function setWatchlistFavorite(rawTicker: string, favorite: boolean, doc?: Document): boolean {
+    const upper = rawTicker.trim().toUpperCase();
+    if (!upper) return false;
+    const state = readWatchlistStore();
+    const exists = state.favorites.includes(upper);
+    if (favorite && !exists) state.favorites.push(upper);
+    else if (!favorite && exists) state.favorites = state.favorites.filter((t) => t !== upper);
+    writeWatchlistStore(state, doc);
+    return favorite;
+}
 
 /** Register the watchlist as a contributed side panel. */
 export function registerWatchlistPanel(): () => void {
@@ -641,6 +782,9 @@ class Watchlist {
         | { kind: 'ticker'; ticker: string; sectionId: string }
         | { kind: 'section'; sectionId: string }
         | null = null;
+    private saving = false;
+    private readonly onExternalChange: () => void;
+    private readonly dockMag: DockMagnifyHandle;
     private readonly doc: Document;
 
     private get tickers(): string[] {
@@ -669,7 +813,18 @@ class Watchlist {
         this.searchInput.type = 'text';
         this.searchInput.className = 'vela-wl-search';
         this.searchInput.placeholder = this.t(TEXT.search);
-        this.searchInput.addEventListener('input', () => this.onSearch());
+        this.searchInput.addEventListener('click', () => {
+            this.openCoinsPicker(this.searchInput.value.trim());
+        });
+        this.searchInput.addEventListener('input', (e) => {
+            if (e.isTrusted && typeof this.ctx.openSymbolSearch === 'function') {
+                const q = this.searchInput.value;
+                this.clearSearch();
+                this.openCoinsPicker(q);
+                return;
+            }
+            this.onSearch();
+        });
         this.searchInput.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') this.addFromSearch();
             else if (e.key === 'Escape') this.clearSearch();
@@ -688,7 +843,10 @@ class Watchlist {
         addBtn.title = this.t(TEXT.add);
         addBtn.setAttribute('aria-label', this.t(TEXT.add));
         addBtn.appendChild(iconEl('plus', this.doc));
-        addBtn.addEventListener('click', () => this.addFromSearch());
+        addBtn.addEventListener('click', () => {
+            if (this.searchInput.value.trim().length > 0) this.addFromSearch();
+            else this.openCoinsPicker('');
+        });
         searchWrap.append(searchBox, addBtn);
 
         // Tabs + Add Section + Refresh toolbar
@@ -795,7 +953,36 @@ class Watchlist {
             this.activeSectionId = this.sections[0]!.id;
         }
 
+        this.onExternalChange = () => {
+            if (this.saving) return;
+            const prevSet = new Set(this.tickers);
+            this.loadState();
+            for (const ticker of this.tickers) {
+                if (!prevSet.has(ticker)) void this.fetchQuoteSingle(ticker);
+            }
+            for (const fav of this.favorites) {
+                if (!this.quotes.has(fav)) void this.fetchQuoteSingle(fav);
+            }
+            this.render();
+        };
+        this.doc.defaultView?.addEventListener(WATCHLIST_CHANGE_EVENT, this.onExternalChange);
+        this.dockMag = attachDockMagnify(this.listEl, {
+            axis: 'y',
+            items: () => [...this.listEl.querySelectorAll<HTMLElement>('.vela-wl-row')],
+            targetOf: (row) => row.querySelector<HTMLElement>('.vela-wl-symcell') ?? row,
+            intensity: 0.72,
+            origin: 'left center',
+            nudgePx: 6,
+            nudgeAxis: 'x',
+        });
+
         this.render();
+    }
+
+    private openCoinsPicker(query = ''): void {
+        if (typeof this.ctx.openSymbolSearch === 'function') {
+            this.ctx.openSymbolSearch(query);
+        }
     }
 
     private defaultSections(): WatchlistSection[] {
@@ -815,7 +1002,9 @@ class Watchlist {
     }
 
     destroy(): void {
+        this.dockMag.destroy();
         this.stopPolling();
+        this.doc.defaultView?.removeEventListener(WATCHLIST_CHANGE_EVENT, this.onExternalChange);
     }
 
     private t(m: MessageLike): string {
@@ -1074,6 +1263,42 @@ class Watchlist {
         } else {
             dst.tickers.push(ticker);
         }
+        if (this.favorites.has(ticker)) {
+            this.syncFavoritesOrderFromSections();
+        }
+        this.clearSort();
+        this.saveState();
+        this.render();
+    }
+
+    private syncFavoritesOrderFromSections(): void {
+        const seenInSec = new Set<string>();
+        const orderedInSec: string[] = [];
+        for (const sec of this.sections) {
+            for (const tk of sec.tickers) {
+                const upper = tk.trim().toUpperCase();
+                if (this.favorites.has(upper) && !seenInSec.has(upper)) {
+                    seenInSec.add(upper);
+                    orderedInSec.push(upper);
+                }
+            }
+        }
+        const standalone = [...this.favorites].filter((f) => !seenInSec.has(f));
+        this.favorites = new Set([...orderedInSec, ...standalone]);
+    }
+
+    private reorderFavorite(fromTicker: string, targetTicker: string, pos: 'before' | 'after'): void {
+        const list = [...this.favorites];
+        const fromIdx = list.indexOf(fromTicker);
+        if (fromIdx < 0 || fromTicker === targetTicker) return;
+        list.splice(fromIdx, 1);
+        const toIdx = list.indexOf(targetTicker);
+        if (toIdx >= 0) {
+            list.splice(pos === 'after' ? toIdx + 1 : toIdx, 0, fromTicker);
+        } else {
+            list.push(fromTicker);
+        }
+        this.favorites = new Set(list);
         this.clearSort();
         this.saveState();
         this.render();
@@ -1103,17 +1328,24 @@ class Watchlist {
     private render(): void {
         const allTickers = this.tickers;
         this.tabAll.textContent = `${this.t(TEXT.all)} (${allTickers.length})`;
-        const favCount = allTickers.filter((t) => this.favorites.has(t)).length;
-        this.tabFav.textContent = `${this.t(TEXT.favorites)} (${favCount})`;
+        const favList = [...this.favorites];
+        this.tabFav.textContent = `${this.t(TEXT.favorites)} (${favList.length})`;
 
         this.listEl.replaceChildren();
         const currentSymbol = this.ctx.symbol?.toUpperCase() ?? '';
 
-        if (this.showFavsOnly && favCount === 0) {
-            const empty = this.doc.createElement('div');
-            empty.className = 'vela-wl-empty';
-            empty.textContent = this.t(TEXT.emptyFav);
-            this.listEl.appendChild(empty);
+        if (this.showFavsOnly) {
+            if (favList.length === 0) {
+                const empty = this.doc.createElement('div');
+                empty.className = 'vela-wl-empty';
+                empty.textContent = this.t(TEXT.emptyFav);
+                this.listEl.appendChild(empty);
+                return;
+            }
+            for (const ticker of this.sortedList(favList)) {
+                this.listEl.appendChild(this.renderTickerRow(ticker, currentSymbol, '__favorites__'));
+            }
+            this.dockMag.sync();
             return;
         }
         if (this.sections.length === 0) {
@@ -1121,12 +1353,12 @@ class Watchlist {
             empty.className = 'vela-wl-empty';
             empty.textContent = this.t(TEXT.empty);
             this.listEl.appendChild(empty);
+            this.dockMag.sync();
             return;
         }
 
         for (const sec of this.sections) {
-            const raw = this.showFavsOnly ? sec.tickers.filter((t) => this.favorites.has(t)) : sec.tickers;
-            if (this.showFavsOnly && raw.length === 0) continue;
+            const raw = sec.tickers;
 
             const hdr = this.doc.createElement('div');
             hdr.className = 'vela-wl-section-hdr';
@@ -1201,8 +1433,9 @@ class Watchlist {
                 e.stopPropagation();
                 this.activeSectionId = sec.id;
                 sec.collapsed = false;
+                this.saveState();
                 this.render();
-                this.searchInput.focus();
+                this.openCoinsPicker('');
             });
 
             hdr.append(secGrip, toggleBtn, addTickerBtn);
@@ -1228,6 +1461,7 @@ class Watchlist {
                 }
             }
         }
+        this.dockMag.sync();
     }
 
     private renderTickerRow(ticker: string, currentSymbol: string, sectionId: string): HTMLElement {
@@ -1269,7 +1503,11 @@ class Watchlist {
             const pos = this.dropPosition(row, e.clientY);
             this.dragItem = null;
             this.clearDropIndicators();
-            this.moveTicker(drag.ticker, drag.sectionId, sectionId, ticker, pos);
+            if (sectionId === '__favorites__' || drag.sectionId === '__favorites__') {
+                this.reorderFavorite(drag.ticker, ticker, pos);
+            } else {
+                this.moveTicker(drag.ticker, drag.sectionId, sectionId, ticker, pos);
+            }
         });
 
         const symCell = this.doc.createElement('div');
@@ -1415,38 +1653,35 @@ class Watchlist {
     }
 
     private saveState(): void {
+        this.saving = true;
         try {
-            const state = {
-                sections: this.sections,
-                favorites: [...this.favorites],
-                activeSectionId: this.activeSectionId,
-            };
-            localStorage.setItem('vela-watchlist', JSON.stringify(state));
-        } catch { /* noop */ }
+            writeWatchlistStore(
+                {
+                    sections: this.sections,
+                    favorites: [...this.favorites],
+                    activeSectionId: this.activeSectionId,
+                },
+                this.doc,
+            );
+        } finally {
+            this.saving = false;
+        }
     }
 
     private loadState(): void {
         try {
-            const raw = localStorage.getItem('vela-watchlist');
-            if (!raw) return;
-            const state = JSON.parse(raw) as {
-                sections?: WatchlistSection[];
-                tickers?: string[];
-                favorites?: string[];
-                activeSectionId?: string;
-            };
-            if (Array.isArray(state.sections) && state.sections.length > 0) {
-                this.sections = state.sections.filter(
-                    (s) => s && typeof s.id === 'string' && typeof s.name === 'string' && Array.isArray(s.tickers),
-                );
-            } else if (Array.isArray(state.tickers)) {
-                const defs = this.defaultSections();
-                const mergedCrypto = [...new Set([...state.tickers])];
-                defs[0]!.tickers = mergedCrypto;
-                this.sections = defs;
+            const raw = typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function'
+                ? localStorage.getItem(WATCHLIST_STORAGE_KEY)
+                : null;
+            if (!raw) {
+                const legacy = readLegacyFavorites();
+                if (legacy.length > 0) this.favorites = new Set(legacy);
+                return;
             }
-            if (typeof state.activeSectionId === 'string') this.activeSectionId = state.activeSectionId;
-            if (Array.isArray(state.favorites)) this.favorites = new Set(state.favorites);
+            const state = readWatchlistStore();
+            this.sections = state.sections;
+            this.activeSectionId = state.activeSectionId;
+            this.favorites = new Set(state.favorites);
         } catch { /* noop */ }
     }
 }

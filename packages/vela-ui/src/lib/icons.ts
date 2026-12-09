@@ -252,6 +252,7 @@ registerIcon('supersonic', svg24('<circle cx="16" cy="12" r="3.5"/><path d="M6 1
 export function iconEl(id: string, doc: Document = document): HTMLElement {
     const span = doc.createElement('span');
     span.className = 'vela-icon';
+    span.dataset.icon = id;
     span.setAttribute('aria-hidden', 'true');
     const svg = iconMarkup(id);
     if (svg) span.innerHTML = svg;

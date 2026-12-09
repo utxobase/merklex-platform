@@ -19,6 +19,7 @@ import type { ScriptingEngine } from '../core/ports/ScriptingEngine';
 import type { CodeUpdateResult, IndicatorHandle } from '../core/IndicatorHandle';
 import type { VelaEventMap } from '../core/events/types';
 import { Statusline, statuslineInkOf, type StatuslinePart } from '../widget/statusline';
+import { getDockMagnifySettings, setDockMagnifySettings } from '../ui/dockMagnify';
 import { MarketStatusTracker } from '../widget/market-status';
 import { SessionShadingTracker, parseSessionSpec } from '../widget/session-shading';
 import { chartTimeframeOf, timeframeLabel, timeframeMs } from '../widget/timeframe';
@@ -106,6 +107,12 @@ const TEXT = {
     sidebarIcons: msg('workspace.settings.sidebarIcons', 'Icon colors'),
     sidebarOddColor: msg('workspace.settings.sidebarOddColor', 'Odd icon color'),
     sidebarEvenColor: msg('workspace.settings.sidebarEvenColor', 'Even icon color'),
+    dockMagnification: msg('workspace.settings.dockMagnification', 'Dock magnification'),
+    dockMagnifyEnable: msg('workspace.settings.dockMagnifyEnable', 'Hover magnification'),
+    dockMagnifyPeak: msg('workspace.settings.dockMagnifyPeak', 'Magnification'),
+    dockMagnifySize: msg('workspace.settings.dockMagnifySize', 'Spread size'),
+    dockMagnifySmoothness: msg('workspace.settings.dockMagnifySmoothness', 'Smoothness'),
+    unitPx: msg('workspace.settings.unitPx', 'px'),
     builtIn: msg('workspace.indicators.builtIn', 'Built-in'),
     unavailableFallback: msg('workspace.data.unavailableFallback', '{symbol} is not available at {timeframe}. Showing {shown} instead.'),
     unavailable: msg('workspace.data.unavailable', '{symbol} is not available at {timeframe}.'),
@@ -560,6 +567,7 @@ export class ChartCell {
         this.inner.on('theme:changed', (t) => {
             this.appTheme = t;
             this.syncPlotOverlayTokens();
+            this.syncStatuslineColors();
         });
         this.syncPlotOverlayTokens();
         // Pool restore: cosmetics + drawings round-trip (both validate untrusted input).
@@ -1179,7 +1187,7 @@ export class ChartCell {
                 },
             ],
         };
-        const sections: Array<{ title: MessageLike; rows: readonly unknown[]; placement?: 'after-symbol' | 'end' | 'symbol'; id?: string }> = [];
+        const sections: Array<{ title: MessageLike; rows: readonly unknown[]; placement?: 'after-symbol' | 'end' | 'symbol' | 'canvas'; id?: string }> = [];
         if (this.statusline) {
             const sl = this.statusline;
             sections.push({
@@ -1261,6 +1269,53 @@ export class ChartCell {
                 ],
             });
         }
+        sections.push({
+            title: TEXT.dockMagnification,
+            id: 'dock-magnification',
+            placement: 'canvas',
+            rows: [
+                {
+                    kind: 'toggle',
+                    label: TEXT.dockMagnifyEnable,
+                    id: 'enabled',
+                    get: () => getDockMagnifySettings().enabled,
+                    set: (v: boolean) => setDockMagnifySettings({ enabled: v }),
+                },
+                {
+                    kind: 'slider',
+                    label: TEXT.dockMagnifyPeak,
+                    id: 'magnification',
+                    min: 100,
+                    max: 200,
+                    step: 5,
+                    unit: '%',
+                    get: () => getDockMagnifySettings().magnification,
+                    set: (v: number) => setDockMagnifySettings({ magnification: v }),
+                },
+                {
+                    kind: 'slider',
+                    label: TEXT.dockMagnifySize,
+                    id: 'size',
+                    min: 50,
+                    max: 220,
+                    step: 5,
+                    unit: TEXT.unitPx,
+                    get: () => getDockMagnifySettings().size,
+                    set: (v: number) => setDockMagnifySettings({ size: v }),
+                },
+                {
+                    kind: 'slider',
+                    label: TEXT.dockMagnifySmoothness,
+                    id: 'smoothness',
+                    min: 10,
+                    max: 100,
+                    step: 2,
+                    unit: '%',
+                    get: () => getDockMagnifySettings().smoothness,
+                    set: (v: number) => setDockMagnifySettings({ smoothness: v }),
+                },
+            ],
+        });
         chart.renderer.setSettingsSections(sections);
     }
 

@@ -13,6 +13,7 @@ import type { PanelChrome } from './panel-dock';
 import { widgetActions, type SidebarControl, type SidePanelButton, type WidgetActionDescriptor, type WidgetContext } from './contributions';
 import { composeSidebar, SIDEBAR_ACTIONS_SLOT, SIDEBAR_PANELS_SLOT, type SidebarComposition } from './sidebar-composition';
 import { attachToolbarDrag } from '../ui/dragReorder';
+import { attachDockMagnify, type DockMagnifyHandle } from '../ui/dockMagnify';
 import { css } from '@luxalgo/vela-ui/css';
 import { t } from '@luxalgo/vela-ui/t';
 
@@ -100,6 +101,7 @@ const CSS = css`@layer vela.chrome {
         transform ${t.dur.fast} ${t.ease};
 }
 .vela-sidebar-btn .vela-icon { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; }
+.vela-sidebar-btn .vela-icon[data-dock-mag='1'] { transition: none; }
 .vela-sidebar-btn .vela-icon svg { width: 100%; height: 100%; display: block; }
 .vela-sidebar-btn:hover { background: ${t.hover}; color: ${t.fg.bright}; }
 .vela-sidebar-btn:active { transform: scale(0.92); }
@@ -183,6 +185,7 @@ export class Sidebar implements PanelChrome {
     private evenColor = DEFAULT_SIDEBAR_EVEN_COLOR;
     private customOrder: SavedSidebarOrder | null = readSidebarOrder();
     private readonly disposeDrag: () => void;
+    private readonly dockMag: DockMagnifyHandle;
 
     constructor(private readonly opts: SidebarOptions) {
         const doc = opts.host.ownerDocument;
@@ -221,6 +224,15 @@ export class Sidebar implements PanelChrome {
             onReorder: ({ movedId, fromSection, toSection, toSectionIdx }) => {
                 this.reorderIcon(movedId, fromSection === 'bottom' ? 'bottom' : 'top', toSection === 'bottom' ? 'bottom' : 'top', toSectionIdx);
             },
+        });
+        this.dockMag = attachDockMagnify(this.el, {
+            axis: 'y',
+            items: () => [...this.el.querySelectorAll<HTMLElement>('.vela-sidebar-btn')],
+            targetOf: (btn) => btn.querySelector<HTMLElement>('.vela-icon') ?? btn,
+            intensity: 1,
+            origin: 'center center',
+            nudgePx: -2,
+            nudgeAxis: 'x',
         });
         this.relocalize();
     }
@@ -336,6 +348,7 @@ export class Sidebar implements PanelChrome {
         const nextParity = { index: 0 };
         this.topEl.replaceChildren(...this.groups(layout.top, nextParity));
         this.bottomEl.replaceChildren(...this.groups(layout.bottom, nextParity));
+        this.dockMag?.sync();
     }
 
     relocalize(): void {
@@ -344,6 +357,7 @@ export class Sidebar implements PanelChrome {
     }
 
     destroy(): void {
+        this.dockMag.destroy();
         this.disposeDrag();
         for (const t of this.tooltips) t.destroy();
         this.tooltips = [];

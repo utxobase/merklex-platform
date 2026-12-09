@@ -24,6 +24,7 @@ import { registerHyperliquidPanel } from "../src/widget/hyperliquid";
 import { registerCoinglassPanel } from "../src/widget/coinglass";
 import { registerGeminiPanel } from "../src/widget/gemini";
 import { registerPlaygroundLink } from "../src/widget/playground-link";
+import { registerChristmasSnow } from "../src/widget/christmas-snow";
 
 // Register the right-side panels BEFORE constructing the workspace — the contribution
 // rule. Opening one closes the others (dock exclusivity).
@@ -35,6 +36,7 @@ registerHyperliquidPanel();
 registerCoinglassPanel();
 registerGeminiPanel();
 registerPlaygroundLink();
+registerChristmasSnow();
 
 const ws = new VelaWorkspace("#workspace", {
   layout: "4",

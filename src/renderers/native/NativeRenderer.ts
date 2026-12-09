@@ -94,6 +94,7 @@ import type { MarkClickEvent, MarkGroup, TimelineMark } from '../../core/marks/t
 import { rescaleAround, shiftScale } from './core/manualScale';
 import { resizeSplit, type PaneSplit } from './core/paneResize';
 import { type ChartConfig, CHART_CONFIG_VERSION, defaultSecondaryBackground, factoryResetConfig, followThemeColors, themeColorFollower, columnsColorFollower, columnsDefaultColors, mergeConfig, BASELINE_TOP_LINE, BASELINE_BOTTOM_LINE, BASELINE_FILL_ALPHA, BASELINE_FILL_ALPHA_FAR, withAlpha, priceStyleIds, basePaintingOf, candleOverrideFor, effectiveCandlePaint, sanitizeCrosshairOverride } from './core/chartConfig';
+import { BBG_DOWN, BBG_UP, resolveTerminalCandlePaint, resolveTerminalPlotColor, resolveTerminalPriceColors } from './core/terminalPalette';
 import { BackdropRenderer } from './backdrop/BackdropRenderer';
 import { VolumeRenderer, VOLUME_PANE_FILL_FRAC } from './volume/VolumeRenderer';
 import { rendererLayers, foldBaseModulation, type RendererLayerArgs, type RendererLayerDefinition, type RendererLayerInstance, type BasePaintingModulation } from './layers';
@@ -321,6 +322,15 @@ export class NativeRenderer implements IChartRenderer {
     private introOnStyle: IntroStyle = 'settle'; // the style the config's on/off switch restores
     private introPlayed = false;
     private introRaf: number | null = null;
+    private savedNormalAnims: {
+        zoom: number;
+        pan: number;
+        scroll: number;
+        autoscale: number;
+        liveBar: number;
+        intro: IntroAnimation;
+        introOnStyle: IntroStyle;
+    } | null = null;
     /** The load affordance (three pulsing dots) — up while the host reports a bar load in
      *  flight with nothing painted (first load, market switch). Rebuilt per show, so it
      *  picks up the current theme without a setTheme hook. */
@@ -701,8 +711,9 @@ export class NativeRenderer implements IChartRenderer {
             case 'currentPriceLine': return this.scene.showPriceLine;
             case 'priceLabel': return this.scene.showPriceLabel;
             case 'countdown': return this.scene.showCountdown;
-            case 'upColor': return this.candleUp;
-            case 'downColor': return this.candleDown;
+            case 'upColor': return this.theme.terminalStyle === 'bloomberg' ? BBG_UP : this.candleUp;
+            case 'downColor': return this.theme.terminalStyle === 'bloomberg' ? BBG_DOWN : this.candleDown;
+            case 'terminalStyle': return this.theme.terminalStyle ?? 'normal';
             case 'glow': return this.glowAmount;
             case 'animZoom': return this.animZoom.tau;
             case 'animPan': return this.animPan.tau;
@@ -1531,13 +1542,18 @@ export class NativeRenderer implements IChartRenderer {
         for (const pane of this.scene.panes.values()) pane.scale = { ...pane.scaleTarget };
         this.modelAlpha = 0; // indicators stay hidden until the candles finish
         const start = performance.now();
+        const isTerminalBeam = style === 'bloomberg' || style === 'retro';
+        this.scene.terminalScanProgress = isTerminalBeam ? 0.01 : null;
         const step = (now: number): void => {
             const p = Math.min(1, (now - start) / duration);
             this.scene.bars = p >= 1 ? real : real.map((b, i) => this.revealCandle(b, i, p, n, style));
+            this.scene.terminalScanProgress = isTerminalBeam && p < 1 ? Math.max(0.01, p) : null;
             this.paintData();
             if (p < 1) {
                 this.introRaf = requestAnimationFrame(step);
             } else {
+                this.introRaf = null;
+                this.scene.terminalScanProgress = null;
                 this.scene.bars = real;
                 this.fadeInModels(); // candles done → fade the indicators in
             }
@@ -1574,6 +1590,10 @@ export class NativeRenderer implements IChartRenderer {
             const c1 = 1.70158;
             const u = local - 1;
             t = 1 + (c1 + 1) * u * u * u + c1 * u * u; // ease-out-back (overshoot)
+        } else if (style === 'bloomberg') {
+            t = Math.ceil(local * 4) / 4; // crisp quantized institutional telemetry step
+        } else if (style === 'retro') {
+            t = Math.ceil(local * 3) / 3; // stepped CRT phosphor raster draw
         } else {
             const u = 1 - local;
             t = 1 - u * u * u; // ease-out cubic (grow)
@@ -1617,6 +1637,9 @@ export class NativeRenderer implements IChartRenderer {
     /** Theme with the configured candle up/down colors applied (candles, wicks,
      *  plotcandle defaults, and the current-price line direction all follow them). */
     private deriveTheme(theme: VelaTheme): VelaTheme {
+        if (theme.terminalStyle === 'bloomberg') {
+            return { ...theme, upColor: BBG_UP, downColor: BBG_DOWN };
+        }
         return { ...theme, upColor: this.candleUp, downColor: this.candleDown };
     }
 
@@ -1647,6 +1670,7 @@ export class NativeRenderer implements IChartRenderer {
         this.publishGutters();
         this.theme = this.deriveTheme(theme);
         this.appTheme = theme;
+        this.applyTerminalAnimationProfile(theme.terminalStyle ?? 'normal');
         // provisional chrome surface (refined by the first applyConfig)
         this.surfaceBackground = theme.background;
         this.surfaceTextColor = theme.textColor;
@@ -1838,20 +1862,19 @@ export class NativeRenderer implements IChartRenderer {
             // series-mirroring content (the magnifier inset) matches the chart exactly.
             seriesLook: () => {
                 const st = this.scene.style;
-                const paint = effectiveCandlePaint(st.candle, this.scene.candleOverride, this.theme.upColor, this.theme.downColor);
-                const barsUp = st.bars.upColor ?? this.theme.upColor;
-                const barsDown = st.bars.downColor ?? this.theme.downColor;
+                const paint = resolveTerminalCandlePaint(this.scene, this.theme, false);
+                const pc = resolveTerminalPriceColors(this.scene, this.theme);
                 const style = this.scene.priceStyle;
                 return {
                     style,
-                    upColor: style === 'bars' ? barsUp : paint.up,
-                    downColor: style === 'bars' ? barsDown : paint.down,
+                    upColor: style === 'bars' ? pc.up : paint.up,
+                    downColor: style === 'bars' ? pc.down : paint.down,
                     lineColor:
                         style === 'area'
-                            ? (st.area.lineColor ?? this.theme.upColor)
+                            ? (this.theme.terminalStyle === 'bloomberg' ? pc.line : (st.area.lineColor ?? this.theme.upColor))
                             : style === 'columns'
-                              ? withAlpha(st.columns.upColor ?? this.theme.upColor, 1)
-                              : (st.line.color ?? this.theme.upColor),
+                              ? withAlpha(pc.columnsUp, 1)
+                              : pc.line,
                 };
             },
             chartBarMs: () => this.coords.barInterval,
@@ -2069,15 +2092,20 @@ export class NativeRenderer implements IChartRenderer {
     };
 
     setTheme(theme: VelaTheme): void {
+        const prevTerminal = this.theme.terminalStyle ?? 'normal';
+        const nextTerminal = theme.terminalStyle ?? 'normal';
         this.followThemeCandles(this.appTheme, theme);
         this.theme = this.deriveTheme(theme);
         this.appTheme = theme;
+        if (nextTerminal !== prevTerminal) {
+            this.applyTerminalAnimationProfile(nextTerminal);
+        }
         // a full app-theme swap re-bases the chrome surface
         this.surfaceBackground = theme.background;
         this.surfaceTextColor = theme.textColor;
         if (this.wrapper) applyChromeTokens(this.wrapper, this.chromeTheme());
         this.applyBackground();
-        this.inputsUI.setTheme(theme);
+        this.inputsUI?.setTheme(theme);
         this.paneControls?.setTheme(this.theme);
         this.axisScaleButtons?.setTheme(this.theme);
         this.priceAlertsOverlay?.setTheme(this.theme);
@@ -2094,7 +2122,62 @@ export class NativeRenderer implements IChartRenderer {
         this.refreshScrollButtonTheme();
         this.userDrawings?.setTheme(this.chromeTheme());
         this.refreshAttributionColor();
+        this.updateLegendValues();
         this.scheduler.invalidate(InvalidateLevel.Full);
+        if (nextTerminal !== prevTerminal && nextTerminal !== 'normal' && this.bars.length > 0 && this.wrapper) {
+            this.playIntro();
+        }
+    }
+
+    /** Shift chart physics and reveal cadence for terminal easter eggs, restoring normal curves on exit. */
+    private applyTerminalAnimationProfile(mode: 'normal' | 'retro' | 'bloomberg'): void {
+        if (mode === 'normal') {
+            if (this.introRaf != null) {
+                cancelAnimationFrame(this.introRaf);
+                this.introRaf = null;
+                this.scene.bars = this.bars;
+                this.modelAlpha = 1;
+            }
+            this.scene.terminalScanProgress = null;
+            if (this.savedNormalAnims) {
+                const s = this.savedNormalAnims;
+                this.savedNormalAnims = null;
+                this.animZoom.set(s.zoom);
+                this.animPan.set(s.pan);
+                this.animScroll.set(s.scroll);
+                this.animAutoscale.set(s.autoscale);
+                this.animLiveBar.set(s.liveBar);
+                this.intro = { ...s.intro };
+                this.introOnStyle = s.introOnStyle;
+            }
+            return;
+        }
+        if (!this.savedNormalAnims) {
+            this.savedNormalAnims = {
+                zoom: this.animZoom.tau,
+                pan: this.animPan.tau,
+                scroll: this.animScroll.tau,
+                autoscale: this.animAutoscale.tau,
+                liveBar: this.animLiveBar.tau,
+                intro: { ...this.intro },
+                introOnStyle: this.introOnStyle,
+            };
+        }
+        if (mode === 'bloomberg') {
+            this.animZoom.set(18);
+            this.animPan.set(0);
+            this.animScroll.set(45);
+            this.animAutoscale.set(0);
+            this.animLiveBar.set(40);
+            this.setIntro({ style: 'bloomberg', duration: 460 });
+            return;
+        }
+        this.animZoom.set(0);
+        this.animPan.set(0);
+        this.animScroll.set(60);
+        this.animAutoscale.set(0);
+        this.animLiveBar.set(0);
+        this.setIntro({ style: 'retro', duration: 540 });
     }
 
     /** Adopt the chart's localization (see `IChartRenderer.setLocalization`): the formatters
@@ -2198,6 +2281,7 @@ export class NativeRenderer implements IChartRenderer {
 
     destroy(): void {
         if (this.introRaf != null) cancelAnimationFrame(this.introRaf);
+        this.scene.terminalScanProgress = null;
         this.loadingEl?.remove();
         this.loadingEl = null;
         this.bunnyStartup?.destroy();
@@ -2259,7 +2343,7 @@ export class NativeRenderer implements IChartRenderer {
 
     // ── price data ──
     setBars(bars: OHLCV[], opts?: { preserveView?: boolean; variableDuration?: boolean }): void {
-        if (this.introRaf != null) { cancelAnimationFrame(this.introRaf); this.introRaf = null; this.modelAlpha = 1; } // a re-set interrupts a running reveal
+        if (this.introRaf != null) { cancelAnimationFrame(this.introRaf); this.introRaf = null; this.modelAlpha = 1; this.scene.terminalScanProgress = null; } // a re-set interrupts a running reveal
         // A series replacement invalidates the forming-bar glide: after an in-place market
         // switch the NEW market's forming bar shares the same bucket open-time, so a stale
         // eased close/high/low would paint a full-height candle (old-market prices on the
@@ -3996,16 +4080,18 @@ export class NativeRenderer implements IChartRenderer {
         const pane = (model.paneId ? this.scene.panes.get(model.paneId) : null) ?? pricePane;
         const off = this.scene.offsetOf(model.id);
         const rows: DataWindowRow[] = [];
+        let slot = 0;
         for (const s of model.series) {
+            const sSlot = slot++;
             if (!seriesShownOn(s, surface)) continue;
             let value: number | null | undefined;
             let color: string;
             if (s.kind === 'candle' || s.kind === 'bar') {
                 value = s.bars[idx - off]?.close;
-                color = s.style?.up ?? this.theme.upColor;
+                color = this.theme.terminalStyle === 'bloomberg' ? BBG_UP : (s.style?.up ?? this.theme.upColor);
             } else if (isLineLikeSeries(s)) {
                 value = s.points[idx - off]?.value;
-                color = s.points[idx - off]?.color ?? s.style.color;
+                color = resolveTerminalPlotColor(s.points[idx - off]?.color ?? s.style.color, this.theme, sSlot);
             } else {
                 continue; // markers carry no scalar readout
             }
@@ -4024,7 +4110,9 @@ export class NativeRenderer implements IChartRenderer {
         const vol = bar?.volume;
         if (bar == null || vol == null || !Number.isFinite(vol)) return [];
         const cfg = this.scene.volumeLayer;
-        const color = bar.close >= bar.open ? (cfg?.upColor ?? this.theme.upColor) : (cfg?.downColor ?? this.theme.downColor);
+        const upCol = this.theme.terminalStyle === 'bloomberg' ? BBG_UP : (cfg?.upColor ?? this.theme.upColor);
+        const downCol = this.theme.terminalStyle === 'bloomberg' ? BBG_DOWN : (cfg?.downColor ?? this.theme.downColor);
+        const color = bar.close >= bar.open ? upCol : downCol;
         return [{ label: this.modelTitle(model), value: this.formatVolume(vol, surface), color }];
     }
 
@@ -4175,6 +4263,7 @@ export class NativeRenderer implements IChartRenderer {
                 coords: this.coords,
                 bounds: volumePane.bounds,
                 fillPane: volumePane.kind !== 'price',
+                theme: this.theme,
             });
             this.vpvrRenderer.render({
                 bars: this.scene.bars,
@@ -5158,6 +5247,7 @@ export class NativeRenderer implements IChartRenderer {
     }
 
     private applyBackground(): void {
+        if (!this.wrapper) return;
         const cStyle = this.scene.style.canvas;
         if (cStyle.backgroundType === 'gradient') {
             const bottom = cStyle.backgroundSecondary ?? defaultSecondaryBackground(this.theme.background);

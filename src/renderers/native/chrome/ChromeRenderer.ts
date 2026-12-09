@@ -174,6 +174,32 @@ export class ChromeRenderer {
         this.drawPriceLineAndCountdown(ctx, scene, coords, theme, dataW, pricePane);
         this.drawTimeAxis(ctx, scene, coords, theme, dataW, dataH, fullH);
         this.drawMarkLane(ctx, scene, coords, theme, dataW, dataH);
+        this.drawTerminalScanBeam(ctx, scene, theme, dataW, dataH);
+    }
+
+    /** Crisp vertical scanner beam sweeping left-to-right during terminal intro transitions. */
+    private drawTerminalScanBeam(ctx: CanvasRenderingContext2D, scene: SceneGraph, theme: VelaTheme, dataW: number, dataH: number): void {
+        const progress = scene.terminalScanProgress;
+        if (progress == null || progress <= 0 || progress >= 1 || dataW <= 0 || dataH <= 0) return;
+        const beamX = progress * dataW;
+        const beamColor = theme.terminalStyle === 'retro' ? '#38ff6c' : '#ff9e1b'; // palette-exempt: terminal transition scanner beam
+        ctx.save();
+        if (typeof ctx.createLinearGradient === 'function') {
+            const tail = Math.min(48, beamX);
+            const grad = ctx.createLinearGradient(beamX - tail, 0, beamX, 0);
+            grad.addColorStop(0, withAlpha(beamColor, 0));
+            grad.addColorStop(1, withAlpha(beamColor, 0.24));
+            ctx.fillStyle = grad;
+            ctx.fillRect(beamX - tail, 0, tail, dataH);
+        }
+        ctx.strokeStyle = beamColor;
+        ctx.lineWidth = 2;
+        ctx.globalAlpha = 0.88;
+        ctx.beginPath();
+        ctx.moveTo(Math.round(beamX), 0);
+        ctx.lineTo(Math.round(beamX), dataH);
+        ctx.stroke();
+        ctx.restore();
     }
 
     /** The timeline-mark lane — after the axis, so the tokens read over the plot's bottom edge,
@@ -273,7 +299,9 @@ export class ChromeRenderer {
 
     // ── axes ──
     private drawPriceAxes(ctx: CanvasRenderingContext2D, scene: SceneGraph, coords: CoordinateSystem, theme: VelaTheme, dataW: number, panes: PaneNode[]): void {
-        ctx.strokeStyle = scene.style.borderColor ?? theme.borderColor;
+        const terminal = theme.terminalStyle === 'bloomberg' || theme.terminalStyle === 'retro';
+        const axisBorder = terminal ? theme.borderColor : (scene.style.borderColor ?? theme.borderColor);
+        ctx.strokeStyle = axisBorder;
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(dataW + 0.5, 0);
@@ -290,9 +318,16 @@ export class ChromeRenderer {
             for (const t of this.axisTicks.ticksFor(scene, pane, coords)) {
                 const y = coords.priceToY(t.price, pane.scale, pane.bounds);
                 if (y < pane.bounds.top + 6 || y > pane.bounds.top + pane.bounds.height - 4) continue;
+                if (terminal) {
+                    const ty = Math.round(y) + 0.5;
+                    ctx.beginPath();
+                    ctx.moveTo(dataW + 1, ty);
+                    ctx.lineTo(dataW + (t.major ? 5 : 3), ty);
+                    ctx.stroke();
+                }
                 if (t.major === true) ctx.font = majorFont;
                 else if (t.major === false) ctx.globalAlpha = alpha * MINOR_LABEL_ALPHA;
-                ctx.fillText(t.label, dataW + 6, y);
+                ctx.fillText(t.label, dataW + (terminal ? 7 : 6), y);
                 if (t.major === true) ctx.font = font;
                 else if (t.major === false) ctx.globalAlpha = alpha;
             }
@@ -302,7 +337,7 @@ export class ChromeRenderer {
                 for (const b of pane.axisBands) {
                     const y = pane.bounds.top + b.frac * pane.bounds.height;
                     if (y < pane.bounds.top + 6 || y > pane.bounds.top + pane.bounds.height - 4) continue;
-                    ctx.fillText(b.label, dataW + 6, y);
+                    ctx.fillText(b.label, dataW + (terminal ? 7 : 6), y);
                 }
             }
         }
@@ -317,12 +352,13 @@ export class ChromeRenderer {
      * this same full span.
      */
     private drawPaneSeparators(ctx: CanvasRenderingContext2D, scene: SceneGraph, theme: VelaTheme, fullW: number, panes: PaneNode[]): void {
-        const sepColor = scene.style.separatorColor ?? theme.borderColor;
+        const terminal = theme.terminalStyle === 'bloomberg' || theme.terminalStyle === 'retro';
+        const sepColor = terminal ? theme.borderColor : (scene.style.separatorColor ?? theme.borderColor);
         const hasGrad = typeof ctx.createLinearGradient === 'function';
         for (const pane of panes) {
             if (pane.order <= 0) continue; // no separator above the topmost (price) pane
             const y = Math.round(pane.bounds.top);
-            if (!hasGrad || fullW <= 0) {
+            if (terminal || !hasGrad || fullW <= 0) {
                 ctx.fillStyle = sepColor;
                 ctx.fillRect(0, y - 1, fullW, PANE_SEPARATOR_PX);
                 continue;
@@ -395,7 +431,13 @@ export class ChromeRenderer {
         const last = scene.bars[n - 1]!;
         const y = coords.priceToY(last.close, pricePane.scale, pricePane.bounds);
         if (y < pricePane.bounds.top || y > pricePane.bounds.top + pricePane.bounds.height) return;
-        const color = priceElementColor(scene, coords, theme, last);
+        const mode = theme.terminalStyle;
+        const color =
+            mode === 'bloomberg'
+                ? '#ff9e1b' // palette-exempt: institutional amber active price highlight
+                : mode === 'retro'
+                  ? '#00e5ff' // palette-exempt: 1980s retro cyan active price highlight
+                  : priceElementColor(scene, coords, theme, last);
 
         // ── dashed line (independent of the label) ──
         if (scene.showPriceLine) {
@@ -455,7 +497,8 @@ export class ChromeRenderer {
     }
 
     private drawTimeAxis(ctx: CanvasRenderingContext2D, scene: SceneGraph, coords: CoordinateSystem, theme: VelaTheme, dataW: number, dataH: number, fullH: number): void {
-        ctx.strokeStyle = scene.style.borderColor ?? theme.borderColor;
+        const terminal = theme.terminalStyle === 'bloomberg' || theme.terminalStyle === 'retro';
+        ctx.strokeStyle = terminal ? theme.borderColor : (scene.style.borderColor ?? theme.borderColor);
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(0, dataH + 0.5);
@@ -481,11 +524,18 @@ export class ChromeRenderer {
         // (a date beats the 12:00 beside it).
         const GAP = 12; // min px between neighboring labels
         const placed: Array<{ l: number; r: number }> = [];
-        const put = (tick: { x: number; half: number; label: string }): void => {
+        const put = (tick: { x: number; half: number; label: string; major?: boolean }): void => {
             const l = tick.x - tick.half;
             const r = tick.x + tick.half;
             if (!placed.every((p) => r + GAP <= p.l || l - GAP >= p.r)) return;
             placed.push({ l, r });
+            if (terminal) {
+                const tx = Math.round(tick.x) + 0.5;
+                ctx.beginPath();
+                ctx.moveTo(tx, dataH + 1);
+                ctx.lineTo(tx, dataH + (tick.major ? 5 : 3));
+                ctx.stroke();
+            }
             ctx.fillText(tick.label, tick.x, y);
         };
         for (const tick of ticks) if (tick.major) put(tick);

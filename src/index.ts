@@ -40,7 +40,7 @@ export { lowerTimeframeTicks, barsToTicks } from './core/replayTicks';
 // Native indicators (core-computed, no scripting engine) — register a type, then chart.addNativeIndicator(type)
 export { registerNativeIndicator, unregisterNativeIndicator, getNativeIndicator, nativeIndicatorTypes, nativeIndicatorDescriptors } from './core/native-indicators';
 export type { NativeIndicator, NativeIndicatorContext, NativeIndicatorDescriptor, NativeIndicatorInfo, NativeIndicatorOutput } from './core/native-indicators';
-export { DARK_THEME, LIGHT_THEME, BLACK_THEME, DEFAULT_THEME_CONTRAST, clampThemeContrast, applyThemeContrast, resolveTheme, registerTheme, registeredThemes, themeIdOf, type RegisteredTheme } from './core/theme';
+export { DARK_THEME, LIGHT_THEME, BLACK_THEME, RETRO_THEME, BLOOMBERG_THEME, DEFAULT_THEME_CONTRAST, clampThemeContrast, applyThemeContrast, resolveTheme, registerTheme, registeredThemes, themeIdOf, type RegisteredTheme } from './core/theme';
 export {
     createTheme,
     checkTheme,

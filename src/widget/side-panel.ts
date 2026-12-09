@@ -197,10 +197,12 @@ const CSS = css`@layer vela.chrome {
 [data-layout='mobile'] .vela-panel-resizer { display: none; }
 [data-layout='mobile'] .vela-panel-max { display: none; }
 .vela-panel:not([hidden]) {
+    will-change: transform, opacity;
     animation: vela-panel-in ${t.dur.med} ${t.ease};
 }
 .vela-panel[data-closing] {
-    animation: vela-panel-out ${t.dur.med} ${t.ease} forwards;
+    will-change: transform, opacity;
+    animation: vela-panel-out calc(${t.dur.med} * 1.1) cubic-bezier(0.4, 0, 0.2, 1) forwards;
 }
 .vela-panel:not([hidden]):dir(rtl) {
     animation-name: vela-panel-in-rtl;
@@ -209,20 +211,20 @@ const CSS = css`@layer vela.chrome {
     animation-name: vela-panel-out-rtl;
 }
 @keyframes vela-panel-in {
-    from { opacity: 0; transform: translateX(14px); }
-    to { opacity: 1; transform: translateX(0); }
+    from { opacity: 0; transform: translate3d(10px, 0, 0); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 @keyframes vela-panel-out {
-    from { opacity: 1; transform: translateX(0); }
-    to { opacity: 0; transform: translateX(14px); }
+    from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    to { opacity: 0; transform: translate3d(8px, 0, 0) scale(0.992); }
 }
 @keyframes vela-panel-in-rtl {
-    from { opacity: 0; transform: translateX(-14px); }
-    to { opacity: 1; transform: translateX(0); }
+    from { opacity: 0; transform: translate3d(-10px, 0, 0); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 @keyframes vela-panel-out-rtl {
-    from { opacity: 1; transform: translateX(0); }
-    to { opacity: 0; transform: translateX(-14px); }
+    from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    to { opacity: 0; transform: translate3d(-8px, 0, 0) scale(0.992); }
 }
 
 }`;

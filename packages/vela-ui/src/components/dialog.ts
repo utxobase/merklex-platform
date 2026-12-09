@@ -276,19 +276,21 @@ const injectStyles = defineStyles(
                 }
             }
             [data-slot='dialog-content'][data-closing] {
-                animation: vela-dialog-out ${t.dur.med} ${t.ease} forwards;
+                will-change: transform, opacity;
+                transform-origin: center bottom;
+                animation: vela-dialog-out calc(${t.dur.med} * 1.35) cubic-bezier(0.4, 0, 0.2, 1) forwards;
             }
             [data-slot='dialog-backdrop'][data-closing] {
-                animation: vela-backdrop-out ${t.dur.med} ease forwards;
+                animation: vela-backdrop-out calc(${t.dur.med} * 1.15) cubic-bezier(0.4, 0, 0.2, 1) forwards;
             }
             @keyframes vela-dialog-out {
                 from {
                     opacity: 1;
-                    transform: translateY(0) scale(1);
+                    transform: perspective(900px) translate3d(0, 0, 0) rotateX(0deg) scale(1, 1);
                 }
                 to {
                     opacity: 0;
-                    transform: translateY(8px) scale(0.97);
+                    transform: perspective(900px) translate3d(0, 26%, 0) rotateX(18deg) scale(0.38, 0.22);
                 }
             }
             @keyframes vela-backdrop-out {
