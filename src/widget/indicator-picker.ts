@@ -8,6 +8,7 @@ import type { MessageArgs, MessageLike, Translator } from '../core/i18n/types';
 import { Dialog } from '@luxalgo/vela-ui/dialog';
 import { createTabs, type TabsHandle } from '@luxalgo/vela-ui/tabs';
 import { injectChromeStyles } from '../ui/chromeStyles';
+import { attachDockMagnify, type DockMagnifyHandle } from '../ui/dockMagnify';
 import { iconEl, iconMarkup, registerIcon, svg16 } from '@luxalgo/vela-ui/icons';
 import { css } from '@luxalgo/vela-ui/css';
 import { t } from '@luxalgo/vela-ui/t';
@@ -247,6 +248,7 @@ const CSS = css`@layer vela.chrome {
 }
 .vela-ip-closebtn:hover { background: ${t.hover.strong}; color: ${t.fg.bright}; }
 .vela-ip-closebtn:active { transform: scale(0.92); }
+.vela-ip-closebtn[data-dock-mag='1'] { transition: background ${t.dur.fast} ${t.ease}, color ${t.dur.fast} ${t.ease}; }
 .vela-ip-tabsbar {
     display: flex;
     justify-content: center;
@@ -270,6 +272,9 @@ const CSS = css`@layer vela.chrome {
     font-size: 12px;
     font-weight: 600;
     transition: background ${t.dur.fast} ${t.ease}, color ${t.dur.fast} ${t.ease}, transform ${t.dur.fast} ${t.ease};
+}
+.vela-ip-tabs [data-slot='tabs-trigger'][data-dock-mag='1'] {
+    transition: background ${t.dur.fast} ${t.ease}, color ${t.dur.fast} ${t.ease};
 }
 .vela-ip-tabs [data-slot='tabs-trigger'][data-selected] {
     background: ${t.fg.bright};
@@ -374,6 +379,16 @@ const CSS = css`@layer vela.chrome {
     display: flex;
     flex-direction: column;
     gap: 2px;
+}
+.vela-ip-headgroup {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.vela-ip-headgroup[data-dock-mag='1'] {
+    position: relative;
 }
 .vela-ip-name {
     font-weight: 600;
@@ -639,6 +654,9 @@ export class IndicatorPicker {
     private readonly closeBtn: HTMLButtonElement;
     private readonly tabs: TabsHandle;
     private readonly opts: IndicatorPickerOptions;
+    private readonly listDockMag: DockMagnifyHandle;
+    private readonly tabsDockMag: DockMagnifyHandle;
+    private readonly headDockMag: DockMagnifyHandle;
     private activeTab: PickerTab = 'all';
     private favorites = readFavoriteIndicators();
     private selectedLibraryIndex: number | null = null;
@@ -754,6 +772,32 @@ export class IndicatorPicker {
             }
             this.refresh();
         });
+        this.listDockMag = attachDockMagnify(this.list, {
+            axis: 'y',
+            items: () => [...this.list.querySelectorAll<HTMLElement>('.vela-ip-row')],
+            targetOf: (row) => row.querySelector<HTMLElement>('.vela-ip-headgroup') ?? row,
+            intensity: 0.65,
+            origin: 'left center',
+            nudgePx: 6,
+            nudgeAxis: 'x',
+        });
+        this.tabsDockMag = attachDockMagnify(tabsBar, {
+            axis: 'x',
+            items: () => [...tabsBar.querySelectorAll<HTMLElement>("[data-slot='tabs-trigger']")],
+            intensity: 0.6,
+            origin: 'center center',
+            nudgePx: 0,
+        });
+        this.headDockMag = attachDockMagnify(searchRow, {
+            axis: 'x',
+            items: () =>
+                [...searchRow.querySelectorAll<HTMLElement>('.vela-ip-searchicon, .vela-ip-slotpill, .vela-ip-closebtn')].filter(
+                    (el) => !el.hidden && !el.closest('[hidden]'),
+                ),
+            intensity: 0.72,
+            origin: 'center center',
+            nudgePx: 0,
+        });
     }
 
     private toggleFavorite(name: string): void {
@@ -786,6 +830,8 @@ export class IndicatorPicker {
         this.closeBtn.setAttribute('aria-label', this.t(TEXT.closeLabel));
         this.tabs.setItems(this.tabItems());
         this.slotPillEl.textContent = this.t(TEXT.activeBadge, { count: this.opts.onChart().length });
+        this.tabsDockMag.sync();
+        this.headDockMag.sync();
     }
 
     private t(text: MessageLike, values?: MessageArgs): string {
@@ -802,6 +848,9 @@ export class IndicatorPicker {
     }
 
     destroy(): void {
+        this.listDockMag.destroy();
+        this.tabsDockMag.destroy();
+        this.headDockMag.destroy();
         this.dialog.destroy();
     }
 
@@ -888,7 +937,10 @@ export class IndicatorPicker {
             }
             meta.append(name, sub);
 
-            row.append(tile, meta);
+            const headGroup = doc.createElement('span');
+            headGroup.className = 'vela-ip-headgroup';
+            headGroup.append(tile, meta);
+            row.append(headGroup);
 
             const isRowFav = this.favorites.has(r.name);
             const starBtn = doc.createElement('button');
@@ -976,6 +1028,9 @@ export class IndicatorPicker {
         }
 
         this.renderDetailPane(library, instances);
+        this.listDockMag.sync();
+        this.tabsDockMag.sync();
+        this.headDockMag.sync();
     }
 
     private renderDetailPane(library: readonly IndicatorRow[], instances: readonly IndicatorRow[]): void {

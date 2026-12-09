@@ -351,7 +351,39 @@ describe('Dock magnification settings and multi-surface Gaussian hover effect', 
         root.querySelector<HTMLButtonElement>('.vela-sp-close')!.click();
         await settled();
 
-        // 6. Marquee price slider chips
+        // 6. Indicators Picker rows, top tabs, and search bar controls
+        root.querySelector<HTMLButtonElement>('.vela-widget-indicators')!.click();
+        await settled();
+        const ipList = root.querySelector<HTMLElement>('.vela-ip-list')!;
+        const ipRows = [...ipList.querySelectorAll<HTMLElement>('.vela-ip-row')];
+        expect(ipRows.length).toBeGreaterThanOrEqual(3);
+        const ipCenters = stubAxisRects(ipRows, 'y', 54, 48);
+        dispatchPointer(ipList, 'pointermove', { x: 80, y: ipCenters[1] });
+        await pumpFrames();
+        const ipHeadCenter = ipRows[1]!.querySelector<HTMLElement>('.vela-ip-headgroup')!;
+        expect(parseScale(ipHeadCenter)).toBeGreaterThan(1.15);
+        expect(ipHeadCenter.style.transformOrigin).toBe('left center');
+
+        const ipTabsBar = root.querySelector<HTMLElement>('.vela-ip-tabsbar')!;
+        const ipTabs = [...ipTabsBar.querySelectorAll<HTMLElement>("[data-slot='tabs-trigger']")];
+        expect(ipTabs.length).toBeGreaterThanOrEqual(4);
+        const ipTabCenters = stubAxisRects(ipTabs, 'x', 72, 62);
+        dispatchPointer(ipTabsBar, 'pointermove', { x: ipTabCenters[1], y: 14 });
+        await pumpFrames();
+        expect(parseScale(ipTabs[1]!)).toBeGreaterThan(1.15);
+        expect(parseScale(ipTabs[1]!)).toBeGreaterThan(parseScale(ipTabs[ipTabs.length - 1]!));
+
+        const ipSearchRow = root.querySelector<HTMLElement>('.vela-ip-searchrow')!;
+        const ipCloseBtn = ipSearchRow.querySelector<HTMLButtonElement>('.vela-ip-closebtn')!;
+        const ipHeadCtrls = [...ipSearchRow.querySelectorAll<HTMLElement>('.vela-ip-searchicon, .vela-ip-slotpill, .vela-ip-closebtn')];
+        const ipHeadCenters = stubAxisRects(ipHeadCtrls, 'x', 80, 28);
+        dispatchPointer(ipSearchRow, 'pointermove', { x: ipHeadCenters[ipHeadCtrls.length - 1], y: 14 });
+        await pumpFrames();
+        expect(parseScale(ipCloseBtn)).toBeGreaterThan(1.2);
+        ipCloseBtn.click();
+        await settled();
+
+        // 7. Marquee price slider chips
         const marquee = root.querySelector<HTMLElement>('.vela-wt-marquee')!;
         const marqueeChips = [...marquee.querySelectorAll<HTMLElement>('.vela-wt-marquee-group:not([aria-hidden]) .vela-wt-marquee-chip')];
         expect(marqueeChips.length).toBe(4);

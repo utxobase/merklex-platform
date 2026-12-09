@@ -11,3 +11,5 @@ packages/vela-ui/registry/
 .env.*
 !.env.example
 .DS_Store
+.vercel
+.env*
