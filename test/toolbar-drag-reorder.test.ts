@@ -12,6 +12,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import { VelaWorkspace } from '../src/workspace/VelaWorkspace';
 import { registerSidePanel } from '../src/widget/contributions';
+import { getToolbarDragEnabled, reloadToolbarDragEnabled, setToolbarDragEnabled } from '../src/ui/dragReorder';
 
 function makeMemoryStorage(): Storage {
     const map = new Map<string, string>();
@@ -88,6 +89,7 @@ beforeAll(() => {
 
 beforeEach(() => {
     vi.stubGlobal('localStorage', makeMemoryStorage());
+    reloadToolbarDragEnabled();
 });
 
 const disposers: Array<() => void> = [];
@@ -95,6 +97,7 @@ afterEach(() => {
     for (const off of disposers.splice(0)) off();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    setToolbarDragEnabled(true);
     document.body.replaceChildren();
     document.head.replaceChildren();
 });
@@ -315,5 +318,120 @@ describe('toolbar drag-and-drop reordering', () => {
 
         expect(reloadedLeft.slice(0, 6)).toEqual(['symbol', 'timeframes', 'indicators', 'style', 'layout', 'replay']);
         expect(reloadedRight.indexOf('fullscreen')).toBeLessThan(reloadedRight.indexOf('theme'));
+    });
+
+    it('exposes a Canvas Settings toggle to turn movable toolbar icons off and back on', async () => {
+        for (const [idx, id] of ['p1', 'p2'].entries()) {
+            disposers.push(
+                registerSidePanel({
+                    id,
+                    title: id.toUpperCase(),
+                    icon: 'list',
+                    order: idx + 1,
+                    mount: () => ({}),
+                }),
+            );
+        }
+
+        const { ws, root } = mountDesktop();
+        await ws.cells()[0]!.chart.ready();
+
+        expect(getToolbarDragEnabled()).toBe(true);
+
+        // Open main Canvas Settings dialog and verify the toggle exists and defaults to checked.
+        ws.cells()[0]!.chart.renderer.openSettings('Canvas');
+        await new Promise((r) => setTimeout(r, 0));
+
+        const dialog = root.querySelector<HTMLElement>('[data-slot="dialog"]') ?? root;
+        const paneHost = dialog.querySelector<HTMLElement>('.vela-sd-pane')!;
+        expect(paneHost).not.toBeNull();
+        expect(paneHost.textContent ?? '').toContain('Toolbars');
+        expect(paneHost.textContent ?? '').toContain('Movable toolbar icons');
+
+        const toggleRow = [...paneHost.querySelectorAll<HTMLElement>('.vela-sd-bool')].find((el) =>
+            (el.textContent ?? '').includes('Movable toolbar icons'),
+        )!;
+        const checkbox = toggleRow.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+        expect(checkbox).not.toBeNull();
+        expect(checkbox.checked).toBe(true);
+
+        // Turn movable icons OFF via Canvas Settings.
+        checkbox.click();
+        expect(checkbox.checked).toBe(false);
+        expect(getToolbarDragEnabled()).toBe(false);
+        expect(reloadToolbarDragEnabled()).toBe(false);
+
+        const topbar = root.querySelector<HTMLElement>('.vela-widget-topbar')!;
+        const sidebar = root.querySelector<HTMLElement>('.vela-sidebar')!;
+        const dtb = root.querySelector<HTMLElement>('.vela-dtb')!;
+        expect(topbar.dataset.toolbarMovable).toBe('0');
+        expect(sidebar.dataset.toolbarMovable).toBe('0');
+        expect(dtb.dataset.toolbarMovable).toBe('0');
+
+        // Attempt drag on sidebar while disabled -> order does not change.
+        const sideBtnsBefore = [...sidebar.querySelectorAll<HTMLElement>('.vela-sidebar-section[data-section="top"] .vela-sidebar-btn[data-id]')];
+        const sideIdsBefore = sideBtnsBefore.map((b) => b.dataset.id!);
+        mockVerticalRects(sideBtnsBefore, 10, 40, 8);
+        sideBtnsBefore[0]!.dispatchEvent(makePtr('pointerdown', 20, 30));
+        document.dispatchEvent(makePtr('pointermove', 20, 95));
+        expect(sideBtnsBefore[0]!.dataset.dragging).toBeUndefined();
+        document.dispatchEvent(makePtr('pointerup', 20, 95));
+        expect(
+            [...sidebar.querySelectorAll<HTMLElement>('.vela-sidebar-section[data-section="top"] .vela-sidebar-btn[data-id]')].map((b) => b.dataset.id!),
+        ).toEqual(sideIdsBefore);
+
+        // Attempt drag on left drawing toolbar while disabled -> order does not change.
+        const dtbItemsBefore = [...dtb.querySelectorAll<HTMLElement>('[data-dtb-item-id]')];
+        const dtbIdsBefore = dtbItemsBefore.map((el) => el.dataset.dtbItemId!);
+        mockVerticalRects(dtbItemsBefore, 6, 40, 4);
+        dtbItemsBefore[1]!.dispatchEvent(makePtr('pointerdown', 26, 70));
+        document.dispatchEvent(makePtr('pointermove', 26, 130));
+        expect(dtbItemsBefore[1]!.dataset.dragging).toBeUndefined();
+        document.dispatchEvent(makePtr('pointerup', 26, 130));
+        expect([...dtb.querySelectorAll<HTMLElement>('[data-dtb-item-id]')].map((el) => el.dataset.dtbItemId!)).toEqual(dtbIdsBefore);
+
+        // Attempt drag on upper topbar while disabled -> order does not change.
+        const topLeftBefore = [...topbar.children].filter(
+            (el): el is HTMLElement =>
+                el instanceof HTMLElement && (typeof el.dataset.topbarId === 'string' || el.dataset.topbarFixed === '1'),
+        );
+        const topLeftIdsBefore = topLeftBefore.map((el) => el.dataset.topbarId ?? 'timeframes');
+        mockHorizontalRects(topLeftBefore, 10, 70, 8);
+        const indEl = topbar.querySelector<HTMLElement>('[data-topbar-id="indicators"]')!;
+        indEl.dispatchEvent(makePtr('pointerdown', 357, 20));
+        document.dispatchEvent(makePtr('pointermove', 175, 20));
+        expect(indEl.dataset.dragging).toBeUndefined();
+        document.dispatchEvent(makePtr('pointerup', 175, 20));
+        expect(
+            [...topbar.children]
+                .filter(
+                    (el): el is HTMLElement =>
+                        el instanceof HTMLElement && (typeof el.dataset.topbarId === 'string' || el.dataset.topbarFixed === '1'),
+                )
+                .map((el) => el.dataset.topbarId ?? 'timeframes'),
+        ).toEqual(topLeftIdsBefore);
+
+        // Persistence across workspace reload remains OFF until turned back ON.
+        const second = mountDesktop();
+        expect(second.root.querySelector<HTMLElement>('.vela-widget-topbar')!.dataset.toolbarMovable).toBe('0');
+
+        // Turn movable icons back ON via Canvas Settings -> dragging works immediately again.
+        checkbox.click();
+        expect(checkbox.checked).toBe(true);
+        expect(getToolbarDragEnabled()).toBe(true);
+        expect(topbar.dataset.toolbarMovable).toBe('1');
+        expect(sidebar.dataset.toolbarMovable).toBe('1');
+        expect(dtb.dataset.toolbarMovable).toBe('1');
+
+        mockVerticalRects(sideBtnsBefore, 10, 40, 8);
+        sideBtnsBefore[0]!.dispatchEvent(makePtr('pointerdown', 20, 30));
+        document.dispatchEvent(makePtr('pointermove', 20, 95));
+        expect(sideBtnsBefore[0]!.dataset.dragging).toBe('1');
+        document.dispatchEvent(makePtr('pointerup', 20, 95));
+        const sideIdsAfter = [...sidebar.querySelectorAll<HTMLElement>('.vela-sidebar-section[data-section="top"] .vela-sidebar-btn[data-id]')].map(
+            (b) => b.dataset.id!,
+        );
+        expect(sideIdsAfter[0]).toBe(sideIdsBefore[1]);
+        expect(sideIdsAfter[1]).toBe(sideIdsBefore[0]);
     });
 });

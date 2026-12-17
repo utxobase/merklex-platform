@@ -71,6 +71,50 @@ describe('setFullscreen', () => {
     );
 
     it(
+        'keeps topbar and left drawing toolbar visible in fullscreen while hiding bottombar, tabs, and edge rail',
+        () => {
+            const { ws, root } = mount({ sidebar: true, tabs: true, bottombar: true });
+            const button = root.querySelector<HTMLElement>('.vela-widget-topbar .vela-widget-fullscreen')!;
+            const topbar = root.querySelector<HTMLElement>('.vela-widget-topbar')!;
+            const drawingBar = root.querySelector<HTMLElement>('.vela-ws-toolbar')!;
+            const bottombar = root.querySelector<HTMLElement>('.vela-widget-bottombar')!;
+            const tabs = root.querySelector<HTMLElement>('.vela-ws-tabs')!;
+            const edge = root.querySelector<HTMLElement>('.vela-ws-edge')!;
+
+            button.click();
+            expect(ws.fullscreen).toBe(true);
+            expect(root.hasAttribute('data-fullscreen')).toBe(true);
+
+            // Workspace stylesheet hides tabs, bottombar, and edge rail in [data-fullscreen]
+            // without hiding the upper topbar or left drawing toolbar (checked directly because
+            // jsdom does not evaluate @layer rules in getComputedStyle).
+            const cssText = document.getElementById('vela-workspace')?.textContent ?? '';
+            const fsRuleMatch = /\.vela-workspace\[data-fullscreen\][^{]*\{[^}]*display:\s*none[^}]*\}/.exec(cssText);
+            expect(fsRuleMatch).not.toBeNull();
+            const fsSelector = fsRuleMatch![0];
+            expect(fsSelector).toContain('.vela-ws-tabs');
+            expect(fsSelector).toContain('.vela-widget-bottombar');
+            expect(fsSelector).toContain('.vela-ws-edge');
+            expect(fsSelector).not.toContain('.vela-widget-topbar');
+            expect(fsSelector).not.toContain('.vela-ws-toolbar');
+
+            expect(topbar.hidden).toBe(false);
+            expect(drawingBar.hidden).toBe(false);
+            expect(topbar.style.display).not.toBe('none');
+            expect(drawingBar.style.display).not.toBe('none');
+            expect(tabs.isConnected).toBe(true);
+            expect(bottombar.isConnected).toBe(true);
+            expect(edge.isConnected).toBe(true);
+
+            // Fullscreen button remains visible in the topbar so clicking it exits fullscreen cleanly.
+            button.click();
+            expect(ws.fullscreen).toBe(false);
+            expect(root.hasAttribute('data-fullscreen')).toBe(false);
+        },
+        WORKSPACE_TIMEOUT,
+    );
+
+    it(
         'closes the open side panel and brings it back, unless another one opened meanwhile',
         () => {
             const { ws } = mount();

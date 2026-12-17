@@ -8,6 +8,7 @@ import { t } from '@luxalgo/vela-ui/t';
 import { Tooltip } from '@luxalgo/vela-ui/tooltip';
 import { DropdownMenu, type MenuItemDescriptor } from '@luxalgo/vela-ui/dropdown-menu';
 import { COMMUNITY_SCRIPTS } from '../core/engine/community-scripts';
+import { triggerFileDownload } from './export-data';
 import { listMyScripts, onMyScriptsChange, saveMyScript, type SavedScript } from './my-scripts';
 
 registerIcon('code', '<svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m5 4.5-3.5 3.5L5 11.5m6-7 3.5 3.5L11 11.5"/></svg>');
@@ -15,6 +16,38 @@ registerIcon('play-add', '<svg viewBox="0 0 16 16" width="16" height="16" fill="
 registerIcon('save', '<svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 2.5h8l2.5 2.5v8.5H3z"/><path d="M5 2.5v3h5v-3M5 13.5v-4h6v4"/></svg>');
 registerIcon('plus', '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 3v10M3 8h10"/></svg>');
 registerIcon('scripts-folder', '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1.8 4.5a1 1 0 0 1 1-1h2.6l1.3 1.5h6.5a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H2.8a1 1 0 0 1-1-1z"/><path d="M5.5 9h5"/></svg>');
+registerIcon('pe-import', '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 10.5V2.5M5 5.5 8 2.5l3 3"/><path d="M2.5 10.5v2.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2.5"/></svg>');
+registerIcon('pe-export', '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M5 7.5 8 10.5l3-3"/><path d="M2.5 10.5v2.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2.5"/></svg>');
+
+export function sanitizeScriptFilename(name: string): string {
+    const clean = name
+        .trim()
+        .replace(/[\\/:*?"<>|]+/g, '-')
+        .replace(/\s+/g, ' ')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 80);
+    return clean || 'pine-script';
+}
+
+/** Download Pine Script source as a `.txt` file attachment and return the filename used. */
+export function exportPineScriptFile(doc: Document, name: string, source: string): string {
+    const filename = `${sanitizeScriptFilename(name)}.txt`;
+    triggerFileDownload(doc, source, filename, 'text/plain;charset=utf-8');
+    return filename;
+}
+
+async function readTextFromFile(file: { name?: string; text?: () => Promise<string> }): Promise<string> {
+    if (typeof file.text === 'function') return file.text();
+    if (typeof FileReader !== 'undefined' && file instanceof Blob) {
+        return new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+            reader.onerror = () => reject(reader.error ?? new Error('Failed to read file.'));
+            reader.readAsText(file);
+        });
+    }
+    return '';
+}
 
 export type EditorLanguage = 'pine';
 
@@ -228,6 +261,10 @@ const CSS = css`@layer vela.chrome {
     position: relative;
     background: ${t.surface.sunken};
 }
+.vela-pe-body[data-drop-file='1'] {
+    outline: 1.5px dashed ${t.accent};
+    outline-offset: -3px;
+}
 .vela-pe-gutter {
     min-width: 42px;
     background: ${t.surface.elev};
@@ -421,6 +458,7 @@ export interface PineEditorDeps {
     updateIndicator?: (id: string, entry: { name: string; script: string; language: string }) => Promise<{ ok: boolean; error: Error | null }>;
     hasIndicator?: (id: string) => boolean;
     onSave?: (saved: SavedScript, opts?: { updatedOnChart: boolean }) => void;
+    onExport?: (filename: string, source: string) => void;
     onMaximize?: (maximized: boolean) => void;
     onClose?: () => void;
     /** Whether to append to host automatically in constructor. Default true. */
@@ -446,6 +484,9 @@ export class PineEditor {
     private readonly saveBtn: HTMLButtonElement;
     private readonly saveBtnText: Text;
     private readonly saveAsBtn: HTMLButtonElement;
+    private readonly importBtn: HTMLButtonElement;
+    private readonly exportBtn: HTMLButtonElement;
+    private readonly fileInput: HTMLInputElement;
     private readonly saveAsBar: HTMLElement;
     private readonly saveAsInput: HTMLInputElement;
     private readonly addBtn: HTMLButtonElement;
@@ -544,6 +585,33 @@ export class PineEditor {
         this.saveAsBtn.textContent = 'Save As…';
         this.saveAsBtn.addEventListener('click', () => this.openSaveAs());
 
+        this.importBtn = doc.createElement('button');
+        this.importBtn.type = 'button';
+        this.importBtn.className = 'vela-pe-btn vela-pe-import-btn';
+        this.importBtn.title = 'Open a .txt or .pine file into Pine Editor';
+        this.importBtn.append(iconEl('pe-import', doc), doc.createTextNode('Import .txt'));
+
+        this.fileInput = doc.createElement('input');
+        this.fileInput.type = 'file';
+        this.fileInput.accept = '.txt,.pine,text/plain';
+        this.fileInput.className = 'vela-pe-file-input';
+        this.fileInput.hidden = true;
+        this.fileInput.addEventListener('change', () => {
+            const file = this.fileInput.files?.[0];
+            if (file) void this.importTextFile(file);
+        });
+        this.importBtn.addEventListener('click', () => {
+            this.fileInput.value = '';
+            this.fileInput.click();
+        });
+
+        this.exportBtn = doc.createElement('button');
+        this.exportBtn.type = 'button';
+        this.exportBtn.className = 'vela-pe-btn vela-pe-export-btn';
+        this.exportBtn.title = 'Export Pine Script as a .txt file';
+        this.exportBtn.append(iconEl('pe-export', doc), doc.createTextNode('Export'));
+        this.exportBtn.addEventListener('click', () => this.exportScript());
+
         this.addBtn = doc.createElement('button');
         this.addBtn.type = 'button';
         this.addBtn.className = 'vela-pe-btn vela-pe-btn-accent';
@@ -573,7 +641,7 @@ export class PineEditor {
         this.closeBtn.appendChild(iconEl('close', doc));
         this.closeBtn.addEventListener('click', () => this.close());
 
-        actions.append(this.openScriptsBtn, this.newScriptBtn, this.saveBtn, this.saveAsBtn, this.addBtn, this.addCopyBtn, this.maxBtn, this.closeBtn);
+        actions.append(this.openScriptsBtn, this.newScriptBtn, this.importBtn, this.saveBtn, this.saveAsBtn, this.exportBtn, this.addBtn, this.addCopyBtn, this.maxBtn, this.closeBtn);
         header.append(titleGroup, actions);
 
         // Inline Save As prompt bar
@@ -666,6 +734,21 @@ export class PineEditor {
 
         stage.append(this.preEl, this.textarea);
         body.append(this.gutter, stage);
+        body.addEventListener('dragover', (e) => {
+            if (!e.dataTransfer || (!e.dataTransfer.types.includes('Files') && e.dataTransfer.files.length === 0)) return;
+            e.preventDefault();
+            body.dataset.dropFile = '1';
+        });
+        body.addEventListener('dragleave', () => {
+            delete body.dataset.dropFile;
+        });
+        body.addEventListener('drop', (e) => {
+            delete body.dataset.dropFile;
+            const file = e.dataTransfer?.files?.[0];
+            if (!file) return;
+            e.preventDefault();
+            void this.importTextFile(file);
+        });
 
         // Footer / Console
         const footer = doc.createElement('div');
@@ -682,7 +765,7 @@ export class PineEditor {
 
         footer.append(this.statusEl, this.engineLabelEl);
 
-        this.el.append(header, this.saveAsBar, body, footer);
+        this.el.append(header, this.saveAsBar, body, footer, this.fileInput);
         if (deps.mount !== false) deps.host.appendChild(this.el);
 
         // Default starter script (unsaved draft; pasting a script with indicator(...) adopts its title)
@@ -766,6 +849,44 @@ export class PineEditor {
             ? 'Update live indicator on chart (Cmd/Ctrl+Enter)'
             : 'Add script to chart (Cmd/Ctrl+Enter)';
         this.addCopyBtn.hidden = !boundId;
+    }
+
+    /** Export the current Pine Script editor buffer as a downloadable `.txt` file. */
+    exportScript(): { filename: string; content: string } | null {
+        const source = this.textarea.value;
+        if (!source.trim()) {
+            this.setStatus('error', 'Enter a script before exporting.');
+            return null;
+        }
+        const name = this.nameInput.value.trim() || extractPineTitle(source) || 'My Indicator';
+        const filename = exportPineScriptFile(this.el.ownerDocument, name, source);
+        this.setStatus('success', `Exported "${filename}"`);
+        this.deps.onExport?.(filename, source);
+        return { filename, content: source };
+    }
+
+    /** Import a `.txt` or `.pine` file containing Pine Script code into the editor. */
+    async importTextFile(
+        file: { name?: string; text?: () => Promise<string> },
+    ): Promise<{ name: string; source: string } | null> {
+        const rawName = file.name?.trim() || 'imported.txt';
+        try {
+            const text = await readTextFromFile(file);
+            if (!text.trim()) {
+                this.setStatus('error', `File "${rawName}" is empty.`);
+                return null;
+            }
+            const baseName = rawName.replace(/\.(txt|pine)$/i, '').trim() || 'Imported Script';
+            const resolvedName = extractPineTitle(text) ?? baseName;
+            this.closeSaveAs();
+            this.loadScript(resolvedName, text, false);
+            this.setStatus('success', `Imported "${resolvedName}" from ${rawName}`);
+            this.textarea.focus();
+            return { name: resolvedName, source: text };
+        } catch (err) {
+            this.setStatus('error', `Import failed: ${err instanceof Error ? err.message : String(err)}`);
+            return null;
+        }
     }
 
     /** Open a blank Pine Script page for writing or pasting new code. */

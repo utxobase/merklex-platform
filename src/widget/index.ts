@@ -62,6 +62,12 @@ export {
     CHRISTMAS_SNOW_ACTION_ID,
     type ChristmasSnowOptions,
 } from './christmas-snow';
+export {
+    registerEasterBunny,
+    mountEasterBunnyIfRegistered,
+    EASTER_BUNNY_ACTION_ID,
+    type EasterBunnyOptions,
+} from './easter-bunny';
 export { type TerminalStyleMode } from './terminal-modes';
 export { listMyScripts, saveMyScript, deleteMyScript, hydrateMyScripts, onMyScriptsChange, type SavedScript, type SavedScriptLanguage } from './my-scripts';
 export {
@@ -124,6 +130,12 @@ export {
 export { Statusline, type StatuslineMenuHooks, type StatuslinePart } from './statusline';
 export { Watermark } from './watermark';
 export { Bottombar, RANGE_PRESETS, type BottombarOptions, type RangePreset } from './bottombar';
+export {
+    MarketResearchDialog,
+    RESEARCH_SECTIONS,
+    type ResearchSectionId,
+    type MarketResearchDialogOptions,
+} from './market-research-dialog';
 export { SymbolPicker, filterSymbols, TOP_TICKERS, type SymbolPickerOptions } from './symbol-picker';
 export { IndicatorPicker, type IndicatorPickerOptions, type IndicatorRow } from './indicator-picker';
 export { TimeframeQuick, type TimeframeQuickOptions } from './timeframe-quick';

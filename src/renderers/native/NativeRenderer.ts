@@ -101,7 +101,7 @@ import { rendererLayers, foldBaseModulation, type RendererLayerArgs, type Render
 import { stackLayers } from './core/layerStacking';
 import { layerAbove, layerBelow, loweredZ, priceStack, raisedZ, untie, type StackEntry } from './core/overlayStack';
 import { applyAttributionMarkTheme, attributionMarkColor, createAttributionMark, createCustomMark } from './chrome/AttributionMark';
-import { startBunnyStartupOverlay, type BunnyStartupHandle } from './chrome/BunnyStartupOverlay';
+import { mountMedusaLoadingContent, startMedusaLoadingPopup, startMedusaStartupOverlay, type MedusaOverlayHandle } from './chrome/MedusaStartupOverlay';
 import { rasterizeOverlay } from '../shared/dom-raster';
 import type { HostSettingsSection } from './chrome/SettingsDialog';
 import { settingsIdCatalog } from './chrome/settings-visibility';
@@ -335,7 +335,9 @@ export class NativeRenderer implements IChartRenderer {
      *  flight with nothing painted (first load, market switch). Rebuilt per show, so it
      *  picks up the current theme without a setTheme hook. */
     private loadingEl: HTMLElement | null = null;
-    private bunnyStartup: BunnyStartupHandle | null = null;
+    private loadingDispose: (() => void) | null = null;
+    private medusaStartup: MedusaOverlayHandle | null = null;
+    private medusaEasterEgg: MedusaOverlayHandle | null = null;
     private modelAlpha = 1; // indicator-model opacity: 0 during the candle reveal, fades to 1 after
     private targetBarSpacing = 0; // eased zoom target
     private viewportTarget: ViewportState | null = null; // full-scale animated range glide target
@@ -818,11 +820,18 @@ export class NativeRenderer implements IChartRenderer {
         // Tables need no special handling here: they paint through the interleave slices,
         // and the backend paints nothing on an emptied (bar-less) chart.
         if (!loading || !this.wrapper) {
+            this.loadingDispose?.();
+            this.loadingDispose = null;
             this.loadingEl?.remove();
             this.loadingEl = null;
             return;
         }
         if (this.loadingEl) return;
+        // Never overlap startup intro, easter egg popup, and active loading overlay on the same chart.
+        this.medusaStartup?.destroy();
+        this.medusaStartup = null;
+        this.medusaEasterEgg?.destroy();
+        this.medusaEasterEgg = null;
         const doc = this.wrapper.ownerDocument;
         const el = doc.createElement('div');
         el.className = 'vela-loading'; // stable hook for probes and host styling
@@ -832,16 +841,9 @@ export class NativeRenderer implements IChartRenderer {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: '7px',
             pointerEvents: 'none',
         });
-        for (let i = 0; i < 3; i += 1) {
-            const dot = doc.createElement('span');
-            Object.assign(dot.style, { width: '7px', height: '7px', borderRadius: '50%', background: this.chromeTheme().textColor, opacity: '0.15' });
-            // Staggered phases via negative delays — every dot animates from the first frame.
-            dot.animate([{ opacity: 0.12 }, { opacity: 0.55 }], { duration: 800, iterations: Infinity, direction: 'alternate', easing: 'ease-in-out', delay: -i * 260 });
-            el.appendChild(dot);
-        }
+        this.loadingDispose = mountMedusaLoadingContent(el);
         this.wrapper.appendChild(el); // appended last ⇒ above the canvases, still under dialogs
         this.loadingEl = el;
     }
@@ -1745,8 +1747,8 @@ export class NativeRenderer implements IChartRenderer {
         this.positionAttribution();
         this.wrapper.appendChild(this.attributionEl);
         container.appendChild(this.wrapper);
-        this.bunnyStartup?.destroy();
-        this.bunnyStartup = startBunnyStartupOverlay(this.wrapper);
+        this.medusaStartup?.destroy();
+        this.medusaStartup = this.loadingEl ? null : startMedusaStartupOverlay(this.wrapper);
         this.applyRootAttributes();
         this.applyBackground();
 
@@ -2282,10 +2284,14 @@ export class NativeRenderer implements IChartRenderer {
     destroy(): void {
         if (this.introRaf != null) cancelAnimationFrame(this.introRaf);
         this.scene.terminalScanProgress = null;
+        this.loadingDispose?.();
+        this.loadingDispose = null;
         this.loadingEl?.remove();
         this.loadingEl = null;
-        this.bunnyStartup?.destroy();
-        this.bunnyStartup = null;
+        this.medusaStartup?.destroy();
+        this.medusaStartup = null;
+        this.medusaEasterEgg?.destroy();
+        this.medusaEasterEgg = null;
         if (this.countdownUnsub != null) { this.countdownUnsub(); this.countdownUnsub = null; }
         this.scheduler?.destroy();
         this.animator?.stop();
@@ -5126,7 +5132,16 @@ export class NativeRenderer implements IChartRenderer {
     private buildAttributionEl(): HTMLElement {
         return this.attributionHtml !== null
             ? createCustomMark(document, this.attributionHtml, this.theme.background)
-            : createAttributionMark(document, this.theme.background, this.i18n);
+            : createAttributionMark(document, this.theme.background, this.i18n, () => this.playMedusaEasterEgg());
+    }
+
+    /** Replay the 6s Medusa cube-dissolve loading animation as a non-blocking easter egg. */
+    private playMedusaEasterEgg(): void {
+        if (!this.wrapper || this.loadingEl) return;
+        this.medusaStartup?.destroy();
+        this.medusaStartup = null;
+        this.medusaEasterEgg?.destroy();
+        this.medusaEasterEgg = startMedusaLoadingPopup(this.wrapper);
     }
 
     /** Swap the mark in place — the content kind changed (built-in ↔ host-supplied). */

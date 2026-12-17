@@ -1,8 +1,16 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { PineEditor } from '../src/widget/pine-editor';
+import { IndicatorPicker } from '../src/widget/indicator-picker';
+import { VelaWorkspace } from '../src/workspace/VelaWorkspace';
+import { installCanvasStandIn } from './support/canvas-stand-in';
 
 (globalThis as { CSS?: unknown }).CSS ??= { escape: (v: string) => v };
+(globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+};
 
 function createHost(): HTMLElement {
     const el = document.createElement('div');
@@ -164,4 +172,130 @@ plot(ta.ema(close, 20), color=color.new(#009f8c, 0))`);
 
         editor.destroy();
     });
+
+    it('imports .txt files containing Pine Script code and exports current script as .txt', async () => {
+        host = createHost();
+        const onExport = vi.fn();
+        const addIndicator = vi.fn();
+        const editor = new PineEditor({ host, addIndicator, onExport });
+        editor.open();
+
+        const importBtn = editor.el.querySelector<HTMLButtonElement>('.vela-pe-import-btn')!;
+        const fileInput = editor.el.querySelector<HTMLInputElement>('.vela-pe-file-input')!;
+        const exportBtn = editor.el.querySelector<HTMLButtonElement>('.vela-pe-export-btn')!;
+        expect(importBtn).not.toBeNull();
+        expect(fileInput.accept).toContain('.txt');
+        expect(exportBtn).not.toBeNull();
+
+        // Capture anchor download triggered by export
+        const downloads: Array<{ filename: string; href: string }> = [];
+        const anchorClick = HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+            downloads.push({ filename: this.download, href: this.href });
+        };
+
+        try {
+            // 1. Import a .txt file with indicator("Custom Momentum")
+            const pineTxt = '//@version=5\nindicator("Custom Momentum", overlay=false)\nplot(ta.rsi(close, 14))\n';
+            const res = await editor.importTextFile({
+                name: 'momentum_strategy.txt',
+                text: async () => pineTxt,
+            });
+            expect(res).toEqual({ name: 'Custom Momentum', source: pineTxt });
+            expect(editor.getState().name).toBe('Custom Momentum');
+            expect(editor.getState().source).toBe(pineTxt);
+            expect(editor.getState().status).toContain('Imported "Custom Momentum"');
+
+            // 2. Import a .txt file without indicator() call -> uses sanitized filename
+            const plainTxt = '//@version=5\nplot(close)\n';
+            await editor.importTextFile({
+                name: 'my_custom_signal.txt',
+                text: async () => plainTxt,
+            });
+            expect(editor.getState().name).toBe('my_custom_signal');
+            expect(editor.getState().source).toBe(plainTxt);
+
+            // 3. Reject empty file cleanly
+            const emptyRes = await editor.importTextFile({ name: 'empty.txt', text: async () => '   \n' });
+            expect(emptyRes).toBeNull();
+            expect(editor.el.querySelector<HTMLElement>('.vela-pe-status')!.dataset.status).toBe('error');
+
+            // 4. Export current script as .txt
+            await editor.importTextFile({ name: 'signal.txt', text: async () => pineTxt });
+            const exported = editor.exportScript();
+            expect(exported).toEqual({ filename: 'Custom Momentum.txt', content: pineTxt });
+            expect(onExport).toHaveBeenCalledWith('Custom Momentum.txt', pineTxt);
+            expect(downloads[0]?.filename).toBe('Custom Momentum.txt');
+        } finally {
+            HTMLAnchorElement.prototype.click = anchorClick;
+            editor.destroy();
+        }
+    });
+
+    it('exports existing Pine indicators from IndicatorPicker and chart legend', async () => {
+        const restoreCanvas = installCanvasStandIn();
+        const downloads: Array<{ filename: string; href: string }> = [];
+        const anchorClick = HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+            downloads.push({ filename: this.download, href: this.href });
+        };
+
+        host = createHost();
+        const sampleScript = '//@version=5\nindicator("Sample Trend")\nplot(ta.ema(close, 12))';
+
+        try {
+            // IndicatorPicker detail pane shows Export button for rows with Pine source
+            const onExport = vi.fn();
+            const picker = new IndicatorPicker({
+                host,
+                library: () => [
+                    {
+                        name: 'Sample Trend',
+                        language: 'pine',
+                        community: true,
+                        source: sampleScript,
+                    },
+                ],
+                onChart: () => [],
+                onAdd: () => {},
+                onRemove: () => {},
+                onExport,
+            });
+            Element.prototype.animate ??= (() => ({ cancel() {}, finish() {}, addEventListener() {} })) as unknown as Element['animate'];
+            picker.open();
+            await new Promise((r) => setTimeout(r, 20));
+            const expBtn = host.ownerDocument.querySelector<HTMLButtonElement>('.vela-ip-dexport');
+            expect(expBtn).not.toBeNull();
+            expBtn!.click();
+            expect(onExport).toHaveBeenCalledWith(expect.objectContaining({ name: 'Sample Trend', source: sampleScript }));
+            picker.destroy();
+
+            // Chart legend built-in actions expose 'pine-export' and download .txt on run
+            const ws = new VelaWorkspace(host, {
+                layout: '1',
+                layoutMode: 'desktop',
+                symbol: 'mock:BTCUSDT',
+                volume: false,
+                providers: { mock: () => ({ getBars: async () => [] }) },
+            });
+            await ws.cells()[0]!.chart.ready();
+            const actions = (ws as unknown as {
+                legendBuiltinActionsForCell: (id: string) => Array<{
+                    id: string;
+                    when?: (ind: { id: string; title: string; source?: string; language?: string }) => boolean;
+                    run: (ctx: unknown, ind: { id: string; title: string; source?: string; language?: string }) => void;
+                }>;
+            }).legendBuiltinActionsForCell('c1');
+            const exportLegend = actions.find((a) => a.id === 'pine-export')!;
+            expect(exportLegend).toBeDefined();
+            const ind = { id: 'ind-1', title: 'Sample Trend', source: sampleScript, language: 'pine' };
+            expect(exportLegend.when?.(ind)).toBe(true);
+            exportLegend.run({}, ind);
+            expect(downloads[0]?.filename).toBe('Sample Trend.txt');
+            ws.destroy();
+        } finally {
+            HTMLAnchorElement.prototype.click = anchorClick;
+            restoreCanvas();
+        }
+    }, 15_000);
 });

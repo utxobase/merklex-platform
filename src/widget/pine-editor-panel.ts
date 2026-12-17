@@ -135,6 +135,7 @@ export function registerPineEditorPanel(): () => void {
                 updateIndicator: ctx.updateIndicator ? (id, entry) => ctx.updateIndicator!(id, entry) : undefined,
                 hasIndicator: ctx.hasIndicator ? (id) => ctx.hasIndicator!(id) : undefined,
                 onSave: (saved, opts) => ctx.toast(opts?.updatedOnChart ? `Saved "${saved.name}" & updated on chart` : `Saved "${saved.name}" to My Scripts`, 'success'),
+                onExport: (filename) => ctx.toast(`Exported "${filename}"`, 'success'),
                 onMaximize: (maximized) => header.setMaximized(maximized),
                 onClose: () => header.close(),
             });

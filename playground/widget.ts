@@ -18,6 +18,7 @@ import { VelaWorkspace } from '../src/workspace';
 import { BinanceProvider } from '../src/data/providers/binance';
 import { CoinbaseProvider } from '../src/data/providers/coinbase';
 import { HyperliquidProvider } from '../src/data/providers/hyperliquid';
+import { StocksProvider } from '../src/data/providers/stocks';
 import { PineWorkerEngine } from '@luxalgo/vela-pinets';
 import { COMMUNITY_INDICATORS } from '../src/core/engine/community-scripts';
 import { addSampleMarks } from './marks';
@@ -32,6 +33,7 @@ import { registerCoinglassPanel } from '../src/widget/coinglass';
 import { registerGeminiPanel } from '../src/widget/gemini';
 import { registerPlaygroundLink } from '../src/widget/playground-link';
 import { registerChristmasSnow } from '../src/widget/christmas-snow';
+import { registerEasterBunny } from '../src/widget/easter-bunny';
 
 registerWatchlistPanel();
 registerPineEditorPanel();
@@ -42,6 +44,7 @@ registerCoinglassPanel();
 registerGeminiPanel();
 registerPlaygroundLink();
 registerChristmasSnow();
+registerEasterBunny();
 
 // The playground's CUSTOM persistence (shared with the workspace page): with `persist`
 // on, the shell saves and restores EVERYTHING through this adapter — prefs, renderer
@@ -62,6 +65,7 @@ const ws = new VelaWorkspace('#chart', {
         binance: () => new BinanceProvider(),
         coinbase: () => new CoinbaseProvider(),
         hyperliquid: () => new HyperliquidProvider(),
+        stocks: () => new StocksProvider(),
     },
     engines: {
         // PineTS executes full Pine v5/v6 syntax away from the chart's render thread.

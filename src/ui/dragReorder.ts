@@ -13,6 +13,8 @@ export interface ToolbarDragOptions<Id extends string = string> {
     axis: 'x' | 'y';
     /** Ordered movable items currently rendered in this bar. */
     items: () => ReadonlyArray<DragReorderItem<Id>>;
+    /** Optional dynamic gate; when returning false, drag initiation is disabled. */
+    enabled?: () => boolean;
     /** Minimum pointer travel in px before drag begins (clicks under threshold stay normal clicks). Default 5. */
     threshold?: number;
     /** Skip initiating drag when `pointerdown` lands on an ignored inner control (e.g. a flyout arrow). */
@@ -38,6 +40,81 @@ export interface ToolbarDragOptions<Id extends string = string> {
 const DEFAULT_THRESHOLD_PX = 5;
 const FALLBACK_GAP_PX = 6;
 const FALLBACK_SPAN_PX = 40;
+const DRAG_ENABLED_STORAGE_KEY = 'vela-toolbar-drag-enabled-v1';
+
+export const DEFAULT_TOOLBAR_DRAG_ENABLED = true;
+
+interface ToolbarDragStore {
+    enabled: boolean;
+    listeners: Set<(enabled: boolean) => void>;
+}
+
+const DRAG_STORE_KEY = Symbol.for('vela.toolbarDrag.store.v1');
+
+function readStoredDragEnabled(): boolean {
+    try {
+        if (typeof localStorage === 'undefined' || typeof localStorage.getItem !== 'function') {
+            return DEFAULT_TOOLBAR_DRAG_ENABLED;
+        }
+        const raw = localStorage.getItem(DRAG_ENABLED_STORAGE_KEY);
+        if (raw === null) return DEFAULT_TOOLBAR_DRAG_ENABLED;
+        const parsed = JSON.parse(raw) as unknown;
+        return typeof parsed === 'boolean' ? parsed : DEFAULT_TOOLBAR_DRAG_ENABLED;
+    } catch {
+        return DEFAULT_TOOLBAR_DRAG_ENABLED;
+    }
+}
+
+function getDragStore(): ToolbarDragStore {
+    const g = globalThis as Record<symbol, ToolbarDragStore | undefined>;
+    let store = g[DRAG_STORE_KEY];
+    if (!store) {
+        store = {
+            enabled: readStoredDragEnabled(),
+            listeners: new Set(),
+        };
+        g[DRAG_STORE_KEY] = store;
+    }
+    return store;
+}
+
+/** Read whether movable toolbar icon drag-and-drop is enabled. */
+export function getToolbarDragEnabled(): boolean {
+    return getDragStore().enabled;
+}
+
+/** Reload the movable toolbar setting from localStorage and notify active toolbars. */
+export function reloadToolbarDragEnabled(): boolean {
+    const store = getDragStore();
+    store.enabled = readStoredDragEnabled();
+    for (const cb of store.listeners) cb(store.enabled);
+    return store.enabled;
+}
+
+/** Enable or disable movable toolbar icon drag-and-drop and persist the preference. */
+export function setToolbarDragEnabled(enabled: boolean): boolean {
+    const next = Boolean(enabled);
+    const store = getDragStore();
+    store.enabled = next;
+    try {
+        if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+            localStorage.setItem(DRAG_ENABLED_STORAGE_KEY, JSON.stringify(next));
+        }
+    } catch {
+        /* ignore storage errors */
+    }
+    for (const cb of store.listeners) cb(next);
+    return next;
+}
+
+/** Subscribe to live changes to the movable toolbar setting. */
+export function subscribeToolbarDrag(cb: (enabled: boolean) => void): () => void {
+    const { listeners } = getDragStore();
+    listeners.add(cb);
+    return () => {
+        listeners.delete(cb);
+    };
+}
 
 function readSpan(rect: DOMRect, axis: 'x' | 'y'): number {
     return axis === 'x' ? rect.width : rect.height;
@@ -121,6 +198,7 @@ export function attachToolbarDrag<Id extends string = string>(
     };
 
     const onPointerDown = (e: PointerEvent): void => {
+        if (!getToolbarDragEnabled() || (opts.enabled && !opts.enabled())) return;
         if (e.button !== 0 || active) return;
         const target = e.target as Element | null;
         if (!target || opts.ignore?.(target)) return;
@@ -284,10 +362,34 @@ export function attachToolbarDrag<Id extends string = string>(
         e.stopPropagation();
     };
 
+    const syncMovableAttr = (enabled: boolean): void => {
+        container.dataset.toolbarMovable = enabled && (opts.enabled ? opts.enabled() : true) ? '1' : '0';
+    };
+
+    const unsubDrag = subscribeToolbarDrag((enabled) => {
+        syncMovableAttr(enabled);
+        if (!enabled && active) {
+            active = false;
+            moved = false;
+            suppressClick = false;
+            draggedTarget?.removeEventListener('click', blockDraggedClick, { capture: true });
+            draggedTarget = null;
+            doc.removeEventListener('pointermove', onPointerMove);
+            doc.removeEventListener('pointerup', onPointerUp);
+            doc.removeEventListener('pointercancel', onPointerCancel);
+            clearVisuals();
+        }
+    });
+
+    syncMovableAttr(getToolbarDragEnabled());
     container.addEventListener('pointerdown', onPointerDown);
     container.addEventListener('click', onClickCapture, { capture: true });
 
     return () => {
+        unsubDrag();
+        delete container.dataset.toolbarMovable;
+        draggedTarget?.removeEventListener('click', blockDraggedClick, { capture: true });
+        draggedTarget = null;
         doc.removeEventListener('pointermove', onPointerMove);
         doc.removeEventListener('pointerup', onPointerUp);
         doc.removeEventListener('pointercancel', onPointerCancel);

@@ -20,6 +20,8 @@ import type { CodeUpdateResult, IndicatorHandle } from '../core/IndicatorHandle'
 import type { VelaEventMap } from '../core/events/types';
 import { Statusline, statuslineInkOf, type StatuslinePart } from '../widget/statusline';
 import { getDockMagnifySettings, setDockMagnifySettings } from '../ui/dockMagnify';
+import { getToolbarDragEnabled, setToolbarDragEnabled } from '../ui/dragReorder';
+import { getEasterBunnyEnabled, setEasterBunnyEnabled } from '../ui/easterBunnyPrefs';
 import { MarketStatusTracker } from '../widget/market-status';
 import { SessionShadingTracker, parseSessionSpec } from '../widget/session-shading';
 import { chartTimeframeOf, timeframeLabel, timeframeMs } from '../widget/timeframe';
@@ -112,6 +114,10 @@ const TEXT = {
     dockMagnifyPeak: msg('workspace.settings.dockMagnifyPeak', 'Magnification'),
     dockMagnifySize: msg('workspace.settings.dockMagnifySize', 'Spread size'),
     dockMagnifySmoothness: msg('workspace.settings.dockMagnifySmoothness', 'Smoothness'),
+    toolbars: msg('workspace.settings.toolbars', 'Toolbars'),
+    movableToolbarIcons: msg('workspace.settings.movableToolbarIcons', 'Movable toolbar icons'),
+    easterEggs: msg('workspace.settings.easterEggs', 'Easter eggs'),
+    easterBunny: msg('workspace.settings.easterBunny', 'Easter Bunny'),
     unitPx: msg('workspace.settings.unitPx', 'px'),
     builtIn: msg('workspace.indicators.builtIn', 'Built-in'),
     unavailableFallback: msg('workspace.data.unavailableFallback', '{symbol} is not available at {timeframe}. Showing {shown} instead.'),
@@ -1316,6 +1322,34 @@ export class ChartCell {
                 },
             ],
         });
+        sections.push({
+            title: TEXT.toolbars,
+            id: 'toolbars',
+            placement: 'canvas',
+            rows: [
+                {
+                    kind: 'toggle',
+                    label: TEXT.movableToolbarIcons,
+                    id: 'movable-icons',
+                    get: () => getToolbarDragEnabled(),
+                    set: (v: boolean) => setToolbarDragEnabled(v),
+                },
+            ],
+        });
+        sections.push({
+            title: TEXT.easterEggs,
+            id: 'easter-eggs',
+            placement: 'canvas',
+            rows: [
+                {
+                    kind: 'toggle',
+                    label: TEXT.easterBunny,
+                    id: 'easter-bunny',
+                    get: () => getEasterBunnyEnabled(),
+                    set: (v: boolean) => setEasterBunnyEnabled(v),
+                },
+            ],
+        });
         chart.renderer.setSettingsSections(sections);
     }
 
@@ -1437,6 +1471,11 @@ export class ChartCell {
 
     get symbol(): string {
         return this.state.symbol ?? '';
+    }
+
+    /** Latest live price shown on this cell's chart status line, or null when unloaded. */
+    currentPrice(): number | null {
+        return this.statusline?.currentPrice() ?? null;
     }
 
     /** The timeframe the chart shows — the requested one, or the fallback while the symbol's
@@ -1916,6 +1955,7 @@ export class ChartCell {
         community?: boolean;
         author?: string;
         description?: string;
+        source?: string;
     }> {
         return [
             ...this.supportedNatives().map((n) => ({
@@ -1933,6 +1973,7 @@ export class ChartCell {
                 ...(e.community ? { community: true } : {}),
                 ...(e.author ? { author: e.author } : {}),
                 ...(e.description ? { description: e.description } : {}),
+                ...(typeof e.script === 'string' && e.script.length > 0 ? { source: e.script } : {}),
             })),
         ];
     }

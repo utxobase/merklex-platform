@@ -2,6 +2,7 @@ import { COMMUNITY_INDICATORS, type Vela } from '@luxalgo/vela';
 import { BinanceProvider } from '@luxalgo/vela/providers/binance';
 import { CoinbaseProvider } from '@luxalgo/vela/providers/coinbase';
 import { HyperliquidProvider } from '@luxalgo/vela/providers/hyperliquid';
+import { StocksProvider } from '@luxalgo/vela/providers/stocks';
 import { PineWorkerEngine } from '@luxalgo/vela-pinets';
 import {
     registerCoinglassPanel,
@@ -13,6 +14,7 @@ import {
     registerGeminiPanel,
     registerPlaygroundLink,
     registerChristmasSnow,
+    registerEasterBunny,
 } from '@luxalgo/vela/widget';
 import { VelaWorkspace, type VelaWorkspaceOptions } from '@luxalgo/vela/workspace';
 import { createCloudSyncCoordinator } from './cloud-storage';
@@ -38,6 +40,7 @@ function ensurePanelsRegistered(): void {
     });
     registerPlaygroundLink();
     registerChristmasSnow();
+    registerEasterBunny();
 }
 
 export interface BootSurfaceOptions {
@@ -65,6 +68,7 @@ export function bootMerklexSurface(opts: BootSurfaceOptions): VelaWorkspace {
             binance: () => new BinanceProvider(),
             coinbase: () => new CoinbaseProvider(),
             hyperliquid: () => new HyperliquidProvider(),
+            stocks: () => new StocksProvider(),
         },
         engines: {
             pine: () => new PineWorkerEngine(),

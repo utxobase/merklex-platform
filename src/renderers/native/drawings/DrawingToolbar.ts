@@ -9,7 +9,7 @@ import { holdForExit, type SurfaceExit } from '@luxalgo/vela-ui/surface-exit';
 import { msg } from '../../../core/i18n/message';
 import { textOf, upperCase } from '../../../core/i18n/text';
 import type { MessageLike, Translator } from '../../../core/i18n/types';
-import { attachToolbarDrag } from '../../../ui/dragReorder';
+import { attachToolbarDrag, getToolbarDragEnabled } from '../../../ui/dragReorder';
 import { attachDockMagnify, type DockMagnifyHandle } from '../../../ui/dockMagnify';
 import { css } from '@luxalgo/vela-ui/css';
 import { t } from '@luxalgo/vela-ui/t';
@@ -1126,6 +1126,7 @@ export class DrawingToolbar {
         });
 
         btn.addEventListener('pointerdown', (e) => {
+            if (!getToolbarDragEnabled()) return;
             if (e.button !== 0 || order.length < 2) return;
             e.stopPropagation();
             btns = [...bar.querySelectorAll<HTMLButtonElement>('.vela-dtb-favbar-btn')];

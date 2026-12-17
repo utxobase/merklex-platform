@@ -761,6 +761,11 @@ export class Statusline {
         else this.fit();
     }
 
+    /** Live last bar close shown on the chart status line, or null before bars land. */
+    currentPrice(): number | null {
+        return this.lastBar && Number.isFinite(this.lastBar.close) && this.lastBar.close > 0 ? this.lastBar.close : null;
+    }
+
     /** Everything the readout's width depends on, at every rung: its shape, and each
      *  value's sign, digit count and decimals (the digits themselves are tabular — see
      *  the CSS; the grouping commas follow from the digit count). `toFixed` carries all

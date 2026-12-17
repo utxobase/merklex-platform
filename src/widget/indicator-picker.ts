@@ -26,6 +26,9 @@ function registerPickerIcons(): void {
     if (!iconMarkup('ip-star-on')) {
         registerIcon('ip-star-on', '<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" stroke="none"><path d="M8 1.8l1.9 3.85 4.25.62-3.07 2.99.72 4.24L8 11.5l-3.8 2 .72-4.24-3.07-2.99 4.25-.62z"/></svg>');
     }
+    if (!iconMarkup('ip-export')) {
+        registerIcon('ip-export', svg16('<path d="M8 2.5v8M5 7.5 8 10.5l3-3"/><path d="M2.5 10.5v2.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2.5"/>'));
+    }
 }
 
 registerPickerIcons();
@@ -75,6 +78,8 @@ export interface IndicatorRow {
     description?: string;
     /** Saved user script that can be deleted from the library list. */
     removable?: boolean;
+    /** Optional script source code (enables direct Pine Script export from picker). */
+    source?: string;
 }
 
 const TEXT = {
@@ -110,6 +115,7 @@ const TEXT = {
     langPine: msg('widget.indicatorPicker.langPine', 'PineScript'),
     langTs: msg('widget.indicatorPicker.langTs', 'TypeScript'),
     favToggle: msg('widget.indicatorPicker.favToggle', 'Toggle favorite'),
+    exportPine: msg('widget.indicatorPicker.exportPine', 'Export Pine Script (.txt)'),
     closeLabel: msg('widget.indicatorPicker.close', 'Close'),
     noMatch: msg('widget.indicatorPicker.noMatch', 'No indicators match.'),
     empty: msg('widget.indicatorPicker.empty', 'No indicators in the manifest.'),
@@ -638,6 +644,7 @@ export interface IndicatorPickerOptions {
     onAdd: (libraryIndex: number) => void;
     onRemove: (instanceIndex: number) => void;
     onRemoveLibrary?: (libraryIndex: number) => void;
+    onExport?: (row: IndicatorRow) => void;
     onOpenChange?: (open: boolean) => void;
     host?: HTMLElement;
     /** The shell's translator. Absent: English. */
@@ -1091,6 +1098,18 @@ export class IndicatorPicker {
         favBtn.addEventListener('click', () => this.toggleFavorite(row.name));
 
         actions.append(mainBtn, favBtn);
+
+        if (typeof row.source === 'string' && row.source.trim().length > 0 && (!row.language || row.language === 'pine') && this.opts.onExport) {
+            const expBtn = doc.createElement('button');
+            expBtn.type = 'button';
+            expBtn.className = 'vela-ip-diconbtn vela-ip-dexport';
+            const exportLabel = this.t(TEXT.exportPine);
+            expBtn.setAttribute('aria-label', exportLabel);
+            expBtn.title = exportLabel;
+            expBtn.appendChild(iconEl('ip-export', doc));
+            expBtn.addEventListener('click', () => this.opts.onExport?.(row));
+            actions.appendChild(expBtn);
+        }
 
         if (instanceIdx >= 0) {
             const remBtn = doc.createElement('button');

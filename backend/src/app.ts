@@ -6,6 +6,7 @@ import { getPool } from './db/pool.js';
 import { requireAuth, type TokenVerifier } from './middleware/auth.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createHealthRouter } from './routes/health.js';
+import { createMarketRouter } from './routes/market.js';
 import { createLayoutsRouter } from './routes/layouts.js';
 import { createUserDataRouter } from './routes/userData.js';
 import { createWorkspaceRouter } from './routes/workspace.js';
@@ -15,6 +16,7 @@ export interface AppDeps {
     getDb?: () => DbClient | null;
     verifyToken?: TokenVerifier;
     isFirebaseReady?: () => boolean;
+    marketFetcher?: typeof fetch;
 }
 
 export function createApp(deps: AppDeps = {}): express.Express {
@@ -34,6 +36,7 @@ export function createApp(deps: AppDeps = {}): express.Express {
     app.use(express.json({ limit: '10mb' }));
 
     app.use('/api', createHealthRouter({ getDb, isFirebaseReady }));
+    app.use('/api', createMarketRouter({ fetcher: deps.marketFetcher }));
 
     const authGuard = requireAuth({ getDb, verifyToken, isFirebaseReady });
     app.use('/api/auth', authGuard, createAuthRouter({ getDb }));

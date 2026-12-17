@@ -236,19 +236,28 @@ describe('BarReplayBar', () => {
 
         const loadingEl = host.querySelector<HTMLElement>('.vela-bar-replay-loading')!;
         expect(loadingEl.hidden).toBe(true);
-        expect(loadingEl.querySelector('.vela-bar-replay-spinner')).not.toBeNull();
+        expect(loadingEl.querySelector('.vela-bar-replay-logo')).not.toBeNull();
+        expect(loadingEl.querySelector('.vela-bar-replay-spinner')).toBeNull();
+        expect(loadingEl.querySelector('.vela-medusa-badge')).toBeNull();
+        expect(host.dataset.velaReplayLoading).toBeUndefined();
 
-        // Timeframe switch starts loading -> overlay shows
+        // Timeframe switch starts loading -> Medusa cube-dissolve overlay shows without overlapping chart loader
         for (const cb of handlers.get('load:start') ?? []) cb();
         expect(loadingEl.hidden).toBe(false);
+        expect(host.dataset.velaReplayLoading).toBe('1');
+        expect(loadingEl.querySelector('.vela-medusa-badge')).not.toBeNull();
+        expect(loadingEl.querySelectorAll('.vela-medusa-cube')).toHaveLength(36);
 
         // Initial present-time bars finish loading -> overlay STAYS shown until replay:start
         for (const cb of handlers.get('load:end') ?? []) cb();
         expect(loadingEl.hidden).toBe(false);
+        expect(loadingEl.querySelector('.vela-medusa-badge')).not.toBeNull();
 
-        // Carried replay rewinds to cursor -> overlay hides
+        // Carried replay rewinds to cursor -> overlay hides and disposes the Medusa badge
         for (const cb of handlers.get('replay:start') ?? []) cb();
         expect(loadingEl.hidden).toBe(true);
+        expect(host.dataset.velaReplayLoading).toBeUndefined();
+        expect(loadingEl.querySelector('.vela-medusa-badge')).toBeNull();
 
         bar.destroy();
         replay.destroy();

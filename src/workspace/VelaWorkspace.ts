@@ -30,8 +30,9 @@ import { WorkspaceTabs } from '../widget/workspace-tabs';
 import { LoginPanel, type LoginAccount } from '../widget/login-panel';
 import { BarReplayBar } from '../widget/bar-replay';
 import { Bottombar, RANGE_PRESETS } from '../widget/bottombar';
+import { MarketResearchDialog } from '../widget/market-research-dialog';
 import { SecondClock } from '../core/util/wall-clock';
-import { PineEditor } from '../widget/pine-editor';
+import { PineEditor, exportPineScriptFile } from '../widget/pine-editor';
 import { openIndicatorInPinePanel } from '../widget/pine-editor-panel';
 import { PineScriptEngine } from '../core/engine/pine-engine';
 import { ObjectTree, OBJECT_TREE_TITLE } from '../widget/object-tree';
@@ -70,6 +71,8 @@ import { LayoutModeController, type LayoutMode } from '../widget/layout-mode';
 import { DEFAULT_SIDEBAR_EVEN_COLOR, DEFAULT_SIDEBAR_ODD_COLOR, Sidebar, sidebarActions, sidebarControl } from '../widget/sidebar';
 import { BLOOMBERG_SIDEBAR_COLORS, RETRO_SIDEBAR_COLORS, syncTerminalStyleRoot, terminalModeOfThemeId } from '../widget/terminal-modes';
 import { mountChristmasSnowIfRegistered } from '../widget/christmas-snow';
+import { mountEasterBunnyIfRegistered } from '../widget/easter-bunny';
+import { subscribeEasterBunny } from '../ui/easterBunnyPrefs';
 import { shellDefaults } from '../widget/shell-defaults';
 import { MobileBar } from '../widget/mobile-bar';
 import { TimeframeDrawer } from '../widget/timeframe-drawer';
@@ -82,6 +85,7 @@ import { priceStyleIds } from '../renderers/native/core/chartConfig';
 import { resolveIndicators, type IndicatorManifest, type ResolvedIndicator } from '../widget/indicators';
 import { DrawingToolbar } from '../renderers/native/drawings/DrawingToolbar';
 import { applyAttributionMarkTheme, createAttributionMark, createCustomMark, relabelAttributionMark } from '../renderers/native/chrome/AttributionMark';
+import { startMedusaLoadingPopup, type MedusaOverlayHandle } from '../renderers/native/chrome/MedusaStartupOverlay';
 import { rendererDefaults } from '../core/renderer-defaults';
 import { buildToolbar, type DrawingTypeKey, type SerializedDrawing, type SnapMode, type ToolbarDefinition } from '../core/drawings';
 import { timeframeToMs } from '../data/timeframe';
@@ -274,12 +278,11 @@ const CSS = css`@layer vela.chrome {
    the active ring would just outline the only visible chart — both are noise here. */
 .vela-ws-grid[data-maximized='1'] .vela-ws-splitter { display: none; }
 .vela-ws-grid[data-maximized='1'] .vela-cell[data-active='1']::after { display: none; }
-/* Full screen: the charts take the whole shell. The bars are hidden rather than removed, so
-   leaving shows them exactly as they were. */
+/* Full screen: the charts expand while keeping the top toolbar and left drawing toolbar
+   visible; the tabs strip, bottom bar, and right edge rail are hidden rather than removed,
+   so leaving shows them exactly as they were. */
 .vela-workspace[data-fullscreen] > .vela-ws-tabs,
-.vela-workspace[data-fullscreen] > .vela-widget-topbar,
 .vela-workspace[data-fullscreen] > .vela-widget-bottombar,
-.vela-workspace[data-fullscreen] .vela-ws-toolbar,
 .vela-workspace[data-fullscreen] > .vela-ws-edge { display: none; }
 /* Drop-target preview while a cell's drag handle is held: a dashed ring + the same
    soft wash the splitter hover uses, over the chart, inert to the pointer. */
@@ -379,6 +382,7 @@ const TEXT = {
     soundAlertsOn: msg('workspace.alerts.soundOn', 'Alert sound: On'),
     soundAlertsOff: msg('workspace.alerts.soundOff', 'Alert sound: Off'),
     myScripts: msg('workspace.indicatorPicker.myScripts', 'My Scripts'),
+    exportLegend: msg('workspace.legend.exportPine', 'Export Pine Script (.txt)'),
 };
 
 /** Characters an alert keeps in the bell's menu. */
@@ -488,6 +492,7 @@ export class VelaWorkspace {
     private readonly topbar: Topbar;
     private readonly barReplay: BarReplayBar;
     private readonly bottombar: Bottombar | null;
+    private readonly researchDialog: MarketResearchDialog;
     private pineEditor: PineEditor | null = null;
     private pineEditorStrip: DockedStrip | null = null;
     private readonly objectTree: ObjectTree;
@@ -631,6 +636,8 @@ export class VelaWorkspace {
     };
     private screenshotKeyOff: (() => void) | null = null;
     private christmasSnowOff: () => void = () => undefined;
+    private easterBunnyOff: () => void = () => undefined;
+    private easterBunnyPrefOff: () => void = () => undefined;
     private normalTheme: NonNullable<VelaWorkspaceOptions['theme']> = 'dark';
     // ── mobile chrome (same components as the widget shell; CSS keys off data-layout
     // on the root, the drawers build lazily on first open and act on the ACTIVE cell) ──
@@ -659,6 +666,7 @@ export class VelaWorkspace {
     private extState: Record<string, unknown> = {};
     /** The single grid-wide attribution mark — re-inked on a live theme swap. */
     private attributionMark: HTMLElement | null = null;
+    private medusaEasterEgg: MedusaOverlayHandle | null = null;
     private readonly onRootKeydown = (ev: KeyboardEvent): void => this.routeTyping(ev);
     /** Follows the shell's surfaces as they open and close. Side panels are left out: Esc
      *  does not close them. */
@@ -817,6 +825,7 @@ export class VelaWorkspace {
                                   language: s.language,
                                   category: this.t(TEXT.myScripts),
                                   removable: true,
+                                  source: s.script,
                               })),
                       ],
                       onChart: () => this.active.onChartRows(),
@@ -834,6 +843,11 @@ export class VelaWorkspace {
                           const baseLen = this.active.libraryRows().length;
                           const saved = listMyScripts().filter((s) => s.language === 'pine')[i - baseLen];
                           if (saved) deleteMyScript(saved.id);
+                      },
+                      onExport: (row) => {
+                          if (!row.source) return;
+                          const filename = exportPineScriptFile(this.root.ownerDocument, row.name, row.source);
+                          this.toastHost.show(`Exported "${filename}"`, 'success');
                       },
                       onOpenChange: (open) => {
                           // Same rule as the symbol search: the renderer's in-chart dialogs never see
@@ -1120,7 +1134,7 @@ export class VelaWorkspace {
             const mark =
                 typeof attribution === 'string' && attribution.trim()
                     ? createCustomMark(doc, attribution, background)
-                    : createAttributionMark(doc, background, this.localeState);
+                    : createAttributionMark(doc, background, this.localeState, () => this.playMedusaEasterEgg());
             Object.assign(mark.style, {
                 left: 'calc(var(--vela-toolbar-gutter, 0px) + 12px)',
                 bottom: `calc(var(--vela-bottom-gutter, ${TIME_AXIS_H}px) + 10px)`,
@@ -1182,6 +1196,19 @@ export class VelaWorkspace {
         // Sync settings applied before the bar existed (boot/persisted) — reflect now.
         this.drawToolbar?.setDrawingsSyncMode(!!this.syncOpts.drawings);
 
+        this.researchDialog = new MarketResearchDialog({
+            host: this.root,
+            i18n: this.localeState,
+            activeSymbol: () => (this.activeId ? (this.cellsById.get(this.activeId)?.symbol ?? 'AAPL') : 'AAPL'),
+            activePrice: () => (this.activeId ? (this.cellsById.get(this.activeId)?.currentPrice() ?? null) : null),
+            onSelectTicker: (ticker) => {
+                this.active.setSymbol(ticker);
+                if (this.activeId && !this.tabSwitching) {
+                    this.tabBar?.syncActiveSummary(this.def.id, this.activeId, this.active.symbol || ticker);
+                }
+            },
+        });
+
         this.bottombar =
             opts.bottombar !== false
                 ? new Bottombar(this.root, {
@@ -1198,6 +1225,7 @@ export class VelaWorkspace {
                       onSession: (session) => this.active.setSession(session),
                       onSettingsClick: () => this.active.chart.renderer.openSettings(),
                       ...(opts.pineEditor !== false ? { onPineEditorClick: () => this.togglePineEditor() } : {}),
+                      onResearchClick: (section) => this.researchDialog.open(section),
                   })
                 : null;
         // Strips docked under the bottom bar (`dockStrip(el, { position: 'below-bottombar' })`).
@@ -1234,11 +1262,17 @@ export class VelaWorkspace {
         this.drawingPill = this.drawingsEnabled ? new DrawingPill(this.gridEl) : null;
 
         hostEl.appendChild(this.root);
-        if (terminalModeOfThemeId(themeIdOf(opts.theme)) === 'normal') {
+        const initMode = terminalModeOfThemeId(themeIdOf(opts.theme));
+        if (initMode === 'normal') {
             this.normalTheme = opts.theme ?? 'dark';
         }
-        syncTerminalStyleRoot(this.root, terminalModeOfThemeId(themeIdOf(opts.theme)));
+        syncTerminalStyleRoot(this.root, initMode);
+        this.bottombar?.setTerminalMode(initMode);
         this.christmasSnowOff = mountChristmasSnowIfRegistered(this.root);
+        this.easterBunnyOff = mountEasterBunnyIfRegistered(this.root);
+        this.easterBunnyPrefOff = subscribeEasterBunny(() => {
+            if (!this.destroyed) this.sidebar?.render();
+        });
 
         if (opts.auth) {
             const syncAuthAccount = (account: LoginAccount | null): void => {
@@ -1510,6 +1544,7 @@ export class VelaWorkspace {
         this.barReplay.relabel();
         this.loginPanel?.setTranslator(this.localeState);
         this.bottombar?.relocalize();
+        this.researchDialog.relabel(this.localeState);
         this.mobileBar?.relocalize();
         this.dock.relocalize();
         this.deleteDrawings?.setTranslator(this.localeState);
@@ -1994,6 +2029,7 @@ export class VelaWorkspace {
         const mode = terminalModeOfThemeId(id);
         ensureUIHost(this.root, t); // token re-write re-skins all token-driven chrome in place
         syncTerminalStyleRoot(this.root, mode);
+        this.bottombar?.setTerminalMode(mode);
         if (mode === 'retro') this.sidebar?.setIconColors(RETRO_SIDEBAR_COLORS);
         else if (mode === 'bloomberg') this.sidebar?.setIconColors(BLOOMBERG_SIDEBAR_COLORS);
         else this.sidebar?.setIconColors(this.sidebarColors);
@@ -2143,10 +2179,11 @@ export class VelaWorkspace {
     }
 
     /**
-     * Enter or leave full screen: the charts take the whole shell. The topbar, the drawing
-     * toolbar, the bottom bar and the sidebar hide, and the open side panel closes; leaving
-     * brings all of it back as it was. The shell keeps the size of its container: a host
-     * that shows its own interface around the shell hides it on `fullscreen:changed`.
+     * Enter or leave full screen: the charts expand while the top toolbar and left drawing
+     * toolbar stay visible; workspace tabs, the bottom bar and the right sidebar hide, and
+     * the open side panel closes; leaving brings all of it back as it was. The shell keeps
+     * the size of its container: a host that shows its own interface around the shell hides
+     * it on `fullscreen:changed`.
      * Transient view state, never persisted. Desktop layout only: on the mobile layout the
      * one bar is how the chart is driven, so entering is ignored there, and a shell that
      * turns mobile leaves full screen.
@@ -2177,7 +2214,7 @@ export class VelaWorkspace {
         this.events.emit('fullscreen:changed', { on });
     }
 
-    /** The key and the topbar button. Entering says how to leave: the button hides with its bar. */
+    /** The key and the topbar button. Entering says how to leave via Esc or the fullscreen button. */
     private toggleFullscreen(): void {
         const on = !this.fullscreenOn;
         this.setFullscreen(on);
@@ -2320,6 +2357,7 @@ export class VelaWorkspace {
         this.drawToolbar?.destroy();
         this.topbar.destroy();
         this.bottombar?.destroy();
+        this.researchDialog.destroy();
         this.pineEditor?.destroy();
         this.pineEditorStrip?.();
         this.mobileBar?.destroy();
@@ -2331,6 +2369,8 @@ export class VelaWorkspace {
         this.priceScaleDrawer?.destroy();
         this.layoutCtl.destroy();
         this.christmasSnowOff();
+        this.easterBunnyOff();
+        this.easterBunnyPrefOff();
         syncTerminalStyleRoot(this.root, 'normal');
         this.dock.destroy(); // contributed panels; the two built-ins are ours to drop
         this.sidebar?.destroy();
@@ -2345,6 +2385,8 @@ export class VelaWorkspace {
         this.shortcutsHelp?.destroy();
         this.toastHost.destroy();
         this.toaster.destroy();
+        this.medusaEasterEgg?.destroy();
+        this.medusaEasterEgg = null;
         this.alertsMenu?.destroy();
         this.authOff?.();
         this.authOff = null;
@@ -2640,6 +2682,12 @@ export class VelaWorkspace {
         if (!mark) return;
         const host = this.bottomLeftCell()?.host ?? this.gridEl;
         if (mark.parentElement !== host) host.appendChild(mark);
+    }
+
+    /** Replay the 6s Medusa cube-dissolve loading animation centered over the chart grid. */
+    private playMedusaEasterEgg(): void {
+        this.medusaEasterEgg?.destroy();
+        this.medusaEasterEgg = startMedusaLoadingPopup(this.gridEl);
     }
 
     /** Create the cells the current layout wants but don't exist yet (pool-first).
@@ -4291,6 +4339,18 @@ export class VelaWorkspace {
                 order: -10,
                 when: (ind) => typeof ind.source === 'string' && ind.source.length > 0 && (ind.language === undefined || ind.language === 'pine'),
                 run: (_ctx, ind) => this.openPineEditorForIndicator(cellId, ind),
+            },
+            {
+                id: 'pine-export',
+                icon: 'pe-export',
+                tooltip: TEXT.exportLegend,
+                order: -9,
+                when: (ind) => typeof ind.source === 'string' && ind.source.length > 0 && (ind.language === undefined || ind.language === 'pine'),
+                run: (_ctx, ind) => {
+                    if (typeof ind.source !== 'string') return;
+                    const filename = exportPineScriptFile(this.root.ownerDocument, ind.title || 'indicator', ind.source);
+                    this.toastHost.show(`Exported "${filename}"`, 'success');
+                },
             },
         ];
     }

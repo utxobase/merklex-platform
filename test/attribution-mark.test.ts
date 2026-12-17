@@ -4,20 +4,34 @@ import { VELA_LETTERS_SVG, VELA_MARK_SVG } from '../src/renderers/native/chrome/
 
 /** The DOM subset the mark builders touch — tests run in a plain node environment. */
 function stubDocument(): Document {
-    const makeEl = (): Record<string, unknown> => ({
-        className: '',
-        id: '',
-        textContent: '',
-        innerHTML: '',
-        style: { setProperty: () => undefined },
-        dataset: {},
-        setAttribute: () => undefined,
-        children: [] as unknown[],
-        append(...nodes: unknown[]) {
-            (this.children as unknown[]).push(...nodes);
-        },
-        appendChild: () => undefined,
-    });
+    const makeEl = (): Record<string, unknown> => {
+        const attributes: Record<string, string> = {};
+        const listeners: Record<string, Array<(e: unknown) => void>> = {};
+        return {
+            className: '',
+            id: '',
+            textContent: '',
+            innerHTML: '',
+            style: { setProperty: () => undefined },
+            dataset: {},
+            attributes,
+            listeners,
+            setAttribute(name: string, val: string) {
+                attributes[name] = val;
+            },
+            getAttribute(name: string) {
+                return attributes[name] ?? null;
+            },
+            addEventListener(type: string, fn: (e: unknown) => void) {
+                (listeners[type] ??= []).push(fn);
+            },
+            children: [] as unknown[],
+            append(...nodes: unknown[]) {
+                (this.children as unknown[]).push(...nodes);
+            },
+            appendChild: () => undefined,
+        };
+    };
     return {
         getElementById: () => null,
         createElement: () => makeEl(),
@@ -66,10 +80,16 @@ describe('attribution mark screenshot opt-in', () => {
 });
 
 describe('the built-in mark is Merklex\'s', () => {
-    it('shows the M mark and reveals the rest of the wordmark beside it, linking to the project', () => {
-        const mark = createAttributionMark(stubDocument(), '#151619') as unknown as {
-            href: string;
+    it('shows the M mark beside the wordmark and triggers the 6s easter egg instead of opening merklex.io', () => {
+        let activated = 0;
+        const mark = createAttributionMark(stubDocument(), '#151619', null, () => {
+            activated += 1;
+        }) as unknown as {
+            href?: string;
+            target?: string;
             title: string;
+            attributes: Record<string, string>;
+            listeners: Record<string, Array<(e: unknown) => void>>;
             children: Array<{ className: string; innerHTML: string }>;
         };
         const [symbol, letters] = mark.children;
@@ -77,8 +97,27 @@ describe('the built-in mark is Merklex\'s', () => {
         expect(symbol?.innerHTML).toBe(VELA_MARK_SVG);
         expect(letters?.className).toBe('vela-attr-wordmark');
         expect(letters?.innerHTML).toBe(VELA_LETTERS_SVG);
-        expect(mark.href).toContain('https://merklex.io');
+        expect(mark.href).toBeUndefined();
+        expect(mark.target).toBeUndefined();
+        expect(mark.attributes.role).toBe('button');
+        expect(mark.attributes.tabindex).toBe('0');
         expect(mark.title).toBe('Charting by Merklex');
+
+        let prevented = 0;
+        let stopped = 0;
+        const clickHandlers = mark.listeners.click ?? [];
+        expect(clickHandlers.length).toBeGreaterThan(0);
+        for (const fn of clickHandlers) {
+            fn({ preventDefault: () => { prevented += 1; }, stopPropagation: () => { stopped += 1; } });
+        }
+        expect(activated).toBe(1);
+        expect(prevented).toBe(1);
+        expect(stopped).toBe(1);
+
+        for (const fn of mark.listeners.keydown ?? []) {
+            fn({ key: 'Enter', preventDefault: () => { prevented += 1; }, stopPropagation: () => { stopped += 1; } });
+        }
+        expect(activated).toBe(2);
     });
 
     it('both halves are inline SVGs that paint via currentColor, on one shared height and baseline', () => {
@@ -93,7 +132,7 @@ describe('the built-in mark is Merklex\'s', () => {
         expect(yRange(VELA_LETTERS_SVG)).toEqual(yRange(VELA_MARK_SVG));
     });
 
-    it('renders the crowned orbital bunny emblem alongside the Merklex wordmark', () => {
+    it('renders the Medusa with snakes emblem alongside the Merklex wordmark', () => {
         expect(VELA_MARK_SVG).toContain('fill-rule="evenodd"');
         expect(VELA_MARK_SVG).toContain('#ef1823');
         expect(VELA_LETTERS_SVG).toContain('>Merklex<');

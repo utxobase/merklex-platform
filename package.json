@@ -56,6 +56,11 @@
       "import": "./dist/providers/coinbase.js",
       "require": "./dist/providers/coinbase.cjs"
     },
+    "./providers/stocks": {
+      "types": "./dist/providers/stocks.d.ts",
+      "import": "./dist/providers/stocks.js",
+      "require": "./dist/providers/stocks.cjs"
+    },
     "./plugin": {
       "types": "./dist/plugin.d.ts",
       "import": "./dist/plugin.js",

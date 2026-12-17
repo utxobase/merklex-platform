@@ -10,6 +10,7 @@ import type { Translator } from '../../../core/i18n/types';
 import { isDarkColor } from '../../../core/color';
 import { VELA_LETTERS_SVG, VELA_MARK_SVG } from './vela-logos';
 import { css } from '@luxalgo/vela-ui/css';
+import { t } from '@luxalgo/vela-ui/t';
 
 
 /** Where the mark links — the canonical project page. */
@@ -32,10 +33,11 @@ const CSS = css`@layer vela.chrome {
     line-height: 0;
 }
 .vela-attribution .vela-attr-symbol svg {
-    height: 24px;
+    height: 28px;
     width: auto;
     display: block;
     filter: drop-shadow(0 1px 2px var(--vela-attr-shadow, rgba(0,0,0,0.45)));
+    transition: transform ${t.dur.med} ${t.ease};
 }
 .vela-attribution .vela-attr-wordmark {
     max-width: 0;
@@ -53,6 +55,9 @@ const CSS = css`@layer vela.chrome {
     width: auto;
     display: block;
     filter: drop-shadow(0 1px 2px var(--vela-attr-shadow, rgba(0,0,0,0.45)));
+}
+.vela-attribution:hover .vela-attr-symbol svg {
+    transform: scale(1.14) rotate(-4deg);
 }
 .vela-attribution:hover .vela-attr-wordmark {
     max-width: 240px;
@@ -139,14 +144,18 @@ export function relabelAttributionMark(el: HTMLElement, i18n?: Translator | null
     el.setAttribute('aria-label', label);
 }
 
-/** Build the mark element (an anchor; the caller owns absolute positioning). */
-export function createAttributionMark(doc: Document, background: string, i18n?: Translator | null): HTMLAnchorElement {
+/** Build the mark element (clickable control triggering the easter egg; the caller owns positioning). */
+export function createAttributionMark(
+    doc: Document,
+    background: string,
+    i18n?: Translator | null,
+    onActivate?: () => void,
+): HTMLAnchorElement {
     ensureStyles(doc);
     const a = doc.createElement('a');
     a.className = 'vela-attribution';
-    a.href = ATTRIBUTION_URL;
-    a.target = '_blank';
-    a.rel = 'noopener';
+    a.setAttribute('role', 'button');
+    a.setAttribute('tabindex', '0');
     const label = textOf(i18n, ATTRIBUTION_LABEL);
     a.title = label;
     a.setAttribute('aria-label', label);
@@ -168,5 +177,32 @@ export function createAttributionMark(doc: Document, background: string, i18n?: 
     wordmark.className = 'vela-attr-wordmark';
     wordmark.innerHTML = VELA_LETTERS_SVG;
     a.append(symbol, wordmark);
+    if (typeof a.addEventListener === 'function') {
+        a.addEventListener('mouseenter', () => {
+            if (typeof symbol.animate === 'function') {
+                symbol.animate(
+                    [
+                        { transform: 'scale(1) rotate(0deg)' },
+                        { transform: 'scale(1.22) rotate(-8deg)' },
+                        { transform: 'scale(1.12) rotate(5deg)' },
+                        { transform: 'scale(1.14) rotate(-3deg)' },
+                    ],
+                    { duration: 420, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+                );
+            }
+        });
+        a.addEventListener('click', (e: Event) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onActivate?.();
+        });
+        a.addEventListener('keydown', (e: KeyboardEvent) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                e.stopPropagation();
+                onActivate?.();
+            }
+        });
+    }
     return a;
 }

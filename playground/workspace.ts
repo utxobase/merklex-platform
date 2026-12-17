@@ -11,6 +11,7 @@ import { VelaWorkspace } from "../src/workspace";
 import { BinanceProvider } from "../src/data/providers/binance";
 import { CoinbaseProvider } from "../src/data/providers/coinbase";
 import { HyperliquidProvider } from "../src/data/providers/hyperliquid";
+import { StocksProvider } from "../src/data/providers/stocks";
 import { PineWorkerEngine } from '@luxalgo/vela-pinets';
 import { COMMUNITY_INDICATORS } from "../src/core/engine/community-scripts";
 import { DemoEngine } from "./demo-engine";
@@ -25,6 +26,7 @@ import { registerCoinglassPanel } from "../src/widget/coinglass";
 import { registerGeminiPanel } from "../src/widget/gemini";
 import { registerPlaygroundLink } from "../src/widget/playground-link";
 import { registerChristmasSnow } from "../src/widget/christmas-snow";
+import { registerEasterBunny } from "../src/widget/easter-bunny";
 
 // Register the right-side panels BEFORE constructing the workspace — the contribution
 // rule. Opening one closes the others (dock exclusivity).
@@ -37,6 +39,7 @@ registerCoinglassPanel();
 registerGeminiPanel();
 registerPlaygroundLink();
 registerChristmasSnow();
+registerEasterBunny();
 
 const ws = new VelaWorkspace("#workspace", {
   layout: "4",
@@ -56,6 +59,7 @@ const ws = new VelaWorkspace("#workspace", {
     binance: () => new BinanceProvider(),
     coinbase: () => new CoinbaseProvider(),
     hyperliquid: () => new HyperliquidProvider(),
+    stocks: () => new StocksProvider(),
   },
   engines: {
     pine: () => new PineWorkerEngine(),

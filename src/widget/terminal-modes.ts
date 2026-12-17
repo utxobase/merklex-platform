@@ -47,6 +47,7 @@ const RETRO_ICONS: Readonly<Record<string, string>> = {
     gemini: px16('<path d="M7 1h2v14H7zM1 7h14v2H1zM4 4h2v2H4zm6 0h2v2h-2zM4 10h2v2H4zm6 0h2v2h-2z"/>'),
     playground: px16('<path d="M2 2h5v5H2zm7 0h5v5H9zM2 9h5v5H2zm8 1h2v4h-2zm2 1h2v2h-2z"/>'),
     snowflake: px16('<path d="M7 1h2v14H7zM1 7h14v2H1zM3 3h2v2H3zm8 0h2v2h-2zM3 11h2v2H3zm8 0h2v2h-2z"/>'),
+    'easter-bunny': px16('<path d="M4 2h2v5H4zm6 0h2v5h-2zM3 7h10v6H3zm2 2v2h2V9zm4 0v2h2V9z"/>'),
     objects: px16('<path d="M4 2h8v2H4zM2 4h12v2H2zM3 7h10v2H3zM4 10h8v2H4zM5 13h6v1H5z"/>'),
     datawindow: px16('<path d="M2 2h12v12H2zm2 3v2h4V5zm0 3v2h8V8zm0 3v2h6v-2z"/>'),
     trash: px16('<path d="M5 2h6v2H5zM2 4h12v2H2zM4 6h2v8H4zm3 0h2v8H7zm3 0h2v8h-2z"/>'),
@@ -87,6 +88,7 @@ const BLOOMBERG_ICONS: Readonly<Record<string, string>> = {
     gemini: blp16('<rect x="2" y="2" width="12" height="12"/><path d="M8 4v8M4 8h8M5.2 5.2l5.6 5.6M10.8 5.2l-5.6 5.6"/>'),
     playground: blp16('<rect x="2" y="2" width="5.2" height="5.2"/><rect x="8.8" y="2" width="5.2" height="5.2"/><rect x="2" y="8.8" width="5.2" height="5.2"/><rect x="8.8" y="8.8" width="5.2" height="5.2" fill="currentColor"/>'),
     snowflake: blp16('<path d="M8 1.5v13M2.4 4.8l11.2 6.4M13.6 4.8 2.4 11.2"/>'),
+    'easter-bunny': blp16('<path d="M5.4 6.5 4.6 2.2h1.7L7 6.5M10.6 6.5l.8-4.3H9.7L9 6.5"/><rect x="3.8" y="6.5" width="8.4" height="7"/><path d="M6.2 9.8h1M8.8 9.8h1"/>'),
     objects: blp16('<rect x="2.2" y="2.5" width="11.6" height="3.2"/><rect x="2.2" y="6.8" width="11.6" height="3.2"/><rect x="2.2" y="11" width="11.6" height="2.6"/>'),
     datawindow: blp16('<rect x="2" y="2" width="12" height="12"/><path d="M2 5.2h12M7.8 5.2V14M4 8h2M4 11h2M9.5 8h2.5M9.5 11h2.5"/>'),
     trash: blp16('<path d="M2.5 4h11M6 4V2.2h4V4M4 4l.8 9.8h6.4L12 4M6.8 6.8v4.6M9.2 6.8v4.6"/>'),
@@ -98,6 +100,21 @@ const BLOOMBERG_ICONS: Readonly<Record<string, string>> = {
     'chevron-down': blp16('<path d="M3.2 5.8 8 10.6l4.8-4.8"/>'),
     'chevron-up': blp16('<path d="M3.2 10.2 8 5.4l4.8 4.8"/>'),
     search: blp16('<rect x="2.5" y="2.5" width="8" height="8"/><path d="M10.5 10.5l3.5 3.5"/>'),
+    'mr-screener': blp16('<path d="M2 13.5h12M3 13.5V9h2.2v4.5M6.9 13.5V5.5h2.2v8M10.8 13.5V2.5H13v11"/>'),
+    'mr-financials': blp16('<rect x="2.2" y="1.8" width="11.6" height="12.4"/><path d="M4.5 5h7M4.5 8h7M4.5 11h4.5"/>'),
+    'mr-kpis': blp16('<path d="M2 12.5 5.8 8l2.6 2.5L13.5 4M10.5 4h3v3"/>'),
+    'mr-quant': blp16('<rect x="2" y="2" width="12" height="12"/><path d="M3.5 11.2 6.5 7l2.2 2 3.8-4.8"/>'),
+    'mr-valuation': blp16('<path d="M2 12.5L6.5 9 10 6.5 14 3"/><path d="M2 9.5l12-4" stroke-dasharray="1.8 1.5"/>'),
+    'mr-ltpi': blp16('<path d="M2.2 12a5.8 5.8 0 0 1 11.6 0"/><path d="M8 12l3.2-4.4"/><rect x="7" y="11" width="2" height="2"/>'),
+    'mr-wsa': blp16('<path d="M2 13.5h12M3.2 13.5V7l4.8-4.2L12.8 7v6.5M6.2 13.5V9.5h3.6v4"/>'),
+    'mr-earnings': blp16('<rect x="2" y="3" width="12" height="11"/><path d="M2 6.5h12M5 1.5v2M11 1.5v2M5 9.5h6"/>'),
+    'mr-options': blp16('<path d="M2 12.5C4.8 4.2 11.2 4.2 14 12.5M8 3v10.5"/>'),
+    'mr-ownership': blp16('<rect x="3" y="2.5" width="4.5" height="4.5"/><path d="M1.8 13.5V9.5h7v4"/><rect x="10" y="4" width="3.5" height="3.5"/><path d="M9.5 13.5V10h4.5v3.5"/>'),
+    'mr-filings': blp16('<path d="M3.5 1.8h6l3 3v9.4h-9z"/><path d="M9.5 1.8v3h3M5.5 8h5M5.5 11h3.5"/>'),
+    'mr-macro': blp16('<rect x="2" y="2" width="12" height="12"/><path d="M2 8h12M8 2v12M4.5 4.5l7 7M11.5 4.5l-7 7"/>'),
+    'mr-buzz': blp16('<path d="M9 1.5 3.5 9h4.2l-.9 5.5 5.7-7.5H8.3z"/>'),
+    'mr-cloud': blp16('<path d="M4 12.2h8a2.5 2.5 0 0 0 .3-5 3.5 3.5 0 0 0-6.8-1 2.8 2.8 0 0 0-1.5 6z"/>'),
+    'mr-reload': blp16('<path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.2v3.3h-3.3"/>'),
 };
 
 const CSS = css`@layer vela.chrome {
@@ -500,6 +517,114 @@ const CSS = css`@layer vela.chrome {
 [data-vela-terminal-style='bloomberg'] .vela-sp-rail-btn[data-active='1'] {
     background: ${t.selected.bg};
     color: ${t.selected.fg};
+}
+
+/* Bloomberg Bottombar & Market Research Terminal (<SECF> / <FA> / <ANR> / <ECO>) */
+[data-vela-terminal-style='bloomberg'] .vela-widget-bottombar {
+    background: ${t.bg};
+    background-image: var(--_vela-blp-bar, none);
+    border-top: 1px solid var(--_vela-amber-border, ${t.border.strong});
+}
+[data-vela-terminal-style='bloomberg'] .vela-bb-range,
+[data-vela-terminal-style='bloomberg'] .vela-bb-tz,
+[data-vela-terminal-style='bloomberg'] .vela-bb-session,
+[data-vela-terminal-style='bloomberg'] .vela-bb-settings,
+[data-vela-terminal-style='bloomberg'] .vela-bb-pine-btn {
+    border-radius: 0;
+}
+[data-vela-terminal-style='bloomberg'] .vela-bb-tool {
+    border-radius: 0;
+    background: ${t.surface.sunken};
+    border: 1px solid var(--_vela-amber-border, ${t.border.strong});
+    color: ${t.accent};
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    font-weight: 700;
+}
+[data-vela-terminal-style='bloomberg'] .vela-bb-tool:hover {
+    background: ${t.selected.bg};
+    color: ${t.selected.fg};
+    border-color: ${t.accent};
+}
+[data-vela-terminal-style='bloomberg'] .vela-bb-range[data-active='1'] {
+    background: ${t.selected.bg};
+    color: ${t.selected.fg};
+}
+[data-vela-terminal-style='bloomberg'] .vela-mr-dialog[data-slot='dialog-content'] {
+    border-radius: 0;
+    border: 1px solid ${t.accent};
+    background: ${t.bg};
+}
+[data-vela-terminal-style='bloomberg'] .vela-mr-head {
+    background: var(--_vela-blp-bar, ${t.surface.overlay});
+    border-bottom: 1px solid ${t.accent};
+}
+[data-vela-terminal-style='bloomberg'] .vela-mr-title {
+    color: ${t.accent};
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+}
+[data-vela-terminal-style='bloomberg'] .vela-mr-ticker-input,
+[data-vela-terminal-style='bloomberg'] .vela-mr-quote-badge,
+[data-vela-terminal-style='bloomberg'] .vela-mr-btn,
+[data-vela-terminal-style='bloomberg'] .vela-mr-pace,
+[data-vela-terminal-style='bloomberg'] .vela-mr-close,
+[data-vela-terminal-style='bloomberg'] .vela-mr-cloud-input,
+[data-vela-terminal-style='bloomberg'] .vela-mr-card,
+[data-vela-terminal-style='bloomberg'] .vela-mr-thesis-card,
+[data-vela-terminal-style='bloomberg'] .vela-mr-val-wrap,
+[data-vela-terminal-style='bloomberg'] .vela-mr-val-pill,
+[data-vela-terminal-style='bloomberg'] .vela-mr-ltpi-card,
+[data-vela-terminal-style='bloomberg'] .vela-mr-cloud-wrap,
+[data-vela-terminal-style='bloomberg'] .vela-mr-cloud-chip,
+[data-vela-terminal-style='bloomberg'] .vela-mr-custom-slot,
+[data-vela-terminal-style='bloomberg'] .vela-mr-custom-name,
+[data-vela-terminal-style='bloomberg'] .vela-mr-custom-z,
+[data-vela-terminal-style='bloomberg'] .vela-mr-search-menu,
+[data-vela-terminal-style='bloomberg'] .vela-mr-search-head,
+[data-vela-terminal-style='bloomberg'] .vela-mr-search-item,
+[data-vela-terminal-style='bloomberg'] .vela-mr-date-input {
+    border-radius: 0;
+    border-color: var(--_vela-amber-border, ${t.border.strong});
+    background: ${t.surface.sunken};
+}
+[data-vela-terminal-style='bloomberg'] .vela-mr-val-pill[data-active='1'] {
+    background: ${t.accent};
+    color: ${t.bg};
+    border-color: ${t.accent};
+}
+[data-vela-terminal-style='bloomberg'] .vela-mr-tabsbar {
+    background: ${t.bg};
+    border-bottom: 1px solid var(--_vela-amber-border, ${t.border.strong});
+}
+[data-vela-terminal-style='bloomberg'] .vela-mr-tabs [data-slot='tabs-trigger'] {
+    border-radius: 0;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: ${t.fg};
+}
+[data-vela-terminal-style='bloomberg'] .vela-mr-tabs [data-slot='tabs-trigger'][data-selected] {
+    background: ${t.selected.bg};
+    color: ${t.selected.fg};
+}
+[data-vela-terminal-style='bloomberg'] .vela-mr-btn[data-active='1'] {
+    background: ${t.selected.bg};
+    color: ${t.selected.fg};
+    border-color: ${t.accent};
+}
+[data-vela-terminal-style='bloomberg'] .vela-mr-section-title,
+[data-vela-terminal-style='bloomberg'] .vela-mr-card-k {
+    color: ${t.accent};
+    letter-spacing: 0.06em;
+}
+[data-vela-terminal-style='bloomberg'] .vela-mr-table th {
+    background: var(--_vela-blp-bar, ${t.surface.overlay});
+    color: ${t.accent};
+    border-bottom: 1px solid ${t.accent};
+    letter-spacing: 0.06em;
+}
+[data-vela-terminal-style='bloomberg'] .vela-mr-table td {
+    border-bottom: 1px solid ${t.border.soft};
 }
 
 }`;

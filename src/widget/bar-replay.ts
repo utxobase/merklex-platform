@@ -12,6 +12,7 @@ import { iconEl, iconMarkup, registerIcon, svg16 } from '@luxalgo/vela-ui/icons'
 import { DropdownMenu, type MenuItemDescriptor } from '@luxalgo/vela-ui/dropdown-menu';
 import { Tooltip } from '@luxalgo/vela-ui/tooltip';
 import { injectChromeStyles } from '../ui/chromeStyles';
+import { mountMedusaLoadingContent } from '../renderers/native/chrome/MedusaStartupOverlay';
 import { css } from '@luxalgo/vela-ui/css';
 import { t } from '@luxalgo/vela-ui/t';
 
@@ -461,9 +462,6 @@ const CSS = css`@layer vela.chrome {
     align-items: center;
     gap: 4px;
 }
-@keyframes vela-replay-spin {
-    to { transform: rotate(360deg); }
-}
 .vela-bar-replay-loading {
     position: absolute;
     inset: 0;
@@ -473,26 +471,25 @@ const CSS = css`@layer vela.chrome {
     align-items: center;
     justify-content: center;
     gap: 10px;
-    background: color-mix(in srgb, ${t.bg} 96%, transparent);
-    backdrop-filter: blur(6px);
+    background: ${t.bg};
     color: ${t.fg.bright};
     font-size: 13px;
     font-weight: 600;
     pointer-events: auto;
 }
 .vela-bar-replay-loading[hidden] { display: none; }
-.vela-bar-replay-spinner {
-    width: 28px;
-    height: 28px;
-    border-radius: 50%;
-    border: 2.5px solid ${t.border.strong};
-    border-top-color: ${t.accent};
-    animation: vela-replay-spin calc(${t.dur.med} * 5) linear infinite;
+.vela-bar-replay-logo {
+    display: flex;
+    align-items: center;
+    justify-content: center;
 }
 .vela-bar-replay-loading-sub {
     font-size: 11.5px;
     font-weight: 400;
     color: ${t.fg.muted};
+}
+[data-vela-replay-loading='1'] .vela-loading {
+    opacity: 0;
 }
 
 }`;
@@ -597,8 +594,11 @@ export class BarReplayBar {
     private readonly confirmModalBtn: HTMLButtonElement;
 
     private readonly loadingEl: HTMLElement;
+    private readonly loadingLogoEl: HTMLElement;
     private readonly loadingTitleEl: HTMLElement;
     private readonly loadingSubEl: HTMLElement;
+    private loadingDispose: (() => void) | null = null;
+    private destroyed = false;
     private readonly relabels: Array<() => void> = [];
     private readonly tooltips: Tooltip[] = [];
     private readonly unsubReplay: Array<() => void> = [];
@@ -637,14 +637,14 @@ export class BarReplayBar {
         this.loadingEl = doc.createElement('div');
         this.loadingEl.className = 'vela-bar-replay-loading';
         this.loadingEl.hidden = true;
-        const spinner = doc.createElement('div');
-        spinner.className = 'vela-bar-replay-spinner';
+        this.loadingLogoEl = doc.createElement('div');
+        this.loadingLogoEl.className = 'vela-bar-replay-logo';
         this.loadingTitleEl = doc.createElement('div');
         this.loadingTitleEl.textContent = textOf(deps.i18n, TEXT.loading);
         this.loadingSubEl = doc.createElement('div');
         this.loadingSubEl.className = 'vela-bar-replay-loading-sub';
         this.loadingSubEl.textContent = textOf(deps.i18n, TEXT.loadingSub);
-        this.loadingEl.append(spinner, this.loadingTitleEl, this.loadingSubEl);
+        this.loadingEl.append(this.loadingLogoEl, this.loadingTitleEl, this.loadingSubEl);
 
         const tip = (btn: HTMLElement, triggerId: string, label: typeof TEXT[keyof typeof TEXT]): void => {
             const tooltip = new Tooltip(btn, { content: textOf(deps.i18n, label), triggerId, host });
@@ -1247,9 +1247,19 @@ export class BarReplayBar {
         if (Number.isFinite(ms)) void this.startAtTimestamp(ms);
     }
 
-    private async startAtTimestamp(from: number): Promise<void> {
-        await this.deps.replay.start({ from });
-        this.syncState();
+    private async startAtTimestamp(from: number, cellId?: string): Promise<void> {
+        const token = '__replay-start__';
+        this.loadingCells.add(token);
+        this.setLoading(true);
+        try {
+            await this.deps.replay.start(cellId ? { from, cell: cellId } : { from });
+        } finally {
+            this.loadingCells.delete(token);
+            if (!this.destroyed) {
+                this.setLoading(this.loadingCells.size > 0);
+                this.syncState();
+            }
+        }
     }
 
     private speedItems(): MenuItemDescriptor[] {
@@ -1261,7 +1271,18 @@ export class BarReplayBar {
     }
 
     private setLoading(loading: boolean): void {
-        this.loadingEl.hidden = !loading;
+        if (loading && !this.destroyed) {
+            this.host.dataset.velaReplayLoading = '1';
+            if (!this.loadingDispose) {
+                this.loadingDispose = mountMedusaLoadingContent(this.loadingLogoEl);
+            }
+            this.loadingEl.hidden = false;
+            return;
+        }
+        delete this.host.dataset.velaReplayLoading;
+        this.loadingEl.hidden = true;
+        this.loadingDispose?.();
+        this.loadingDispose = null;
     }
 
     private setSpeed(ms: number, mult: string): void {
@@ -1288,7 +1309,7 @@ export class BarReplayBar {
                 const span = bounds.last - bounds.first;
                 const rewind = Math.min(span * 0.3, 60 * 3600_000);
                 const from = Math.max(bounds.first, bounds.last - rewind);
-                void this.deps.replay.start({ from }).then(() => {
+                void this.startAtTimestamp(from).then(() => {
                     if (this.deps.replay.state.active) {
                         this.deps.replay.play(this.currentSpeedMs);
                     }
@@ -1373,8 +1394,7 @@ export class BarReplayBar {
             const unclick = cell.chart.renderer.onClick(async (e) => {
                 if (e.time != null) {
                     this.exitPick();
-                    await this.deps.replay.start({ from: e.time, cell: cell.id });
-                    this.syncState();
+                    await this.startAtTimestamp(e.time, cell.id);
                 }
             });
             this.pickCleanups.push(unclick);
@@ -1444,7 +1464,7 @@ export class BarReplayBar {
                 const span = bounds.last - bounds.first;
                 const rewind = Math.min(span * 0.3, 60 * 3600_000);
                 const from = Math.max(bounds.first, bounds.last - rewind);
-                await this.deps.replay.start({ from });
+                await this.startAtTimestamp(from);
             } else {
                 this.enterPick();
             }
@@ -1476,6 +1496,9 @@ export class BarReplayBar {
     }
 
     destroy(): void {
+        this.destroyed = true;
+        this.loadingCells.clear();
+        this.setLoading(false);
         this.exitPick();
         this.closeDateModal();
         if (this.scrubTimer) clearTimeout(this.scrubTimer);

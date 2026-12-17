@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite';
 import { velaUiSource } from './scripts/vela-ui-source.mjs';
+import { viteMarketApi } from './scripts/vite-market-api';
 
 /**
  * Playground server: `npm run playground` serves playground/ with Vela imported STRAIGHT
@@ -10,5 +11,5 @@ import { velaUiSource } from './scripts/vela-ui-source.mjs';
 export default defineConfig({
     root: 'playground',
     server: { port: 5190, strictPort: true },
-    plugins: [velaUiSource()],
+    plugins: [velaUiSource(), viteMarketApi()],
 });

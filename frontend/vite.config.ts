@@ -1,9 +1,10 @@
 import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 import { velaUiSource } from '../scripts/vela-ui-source.mjs';
+import { viteMarketApi } from '../scripts/vite-market-api';
 
 export default defineConfig({
-    plugins: [velaUiSource()],
+    plugins: [velaUiSource(), viteMarketApi()],
     resolve: {
         alias: {
             '@luxalgo/vela/widget': resolve(__dirname, '../src/widget/index.ts'),
@@ -13,6 +14,7 @@ export default defineConfig({
             '@luxalgo/vela/providers/binance': resolve(__dirname, '../src/data/providers/binance/index.ts'),
             '@luxalgo/vela/providers/coinbase': resolve(__dirname, '../src/data/providers/coinbase/index.ts'),
             '@luxalgo/vela/providers/hyperliquid': resolve(__dirname, '../src/data/providers/hyperliquid/index.ts'),
+            '@luxalgo/vela/providers/stocks': resolve(__dirname, '../src/data/providers/stocks/index.ts'),
             '@luxalgo/vela': resolve(__dirname, '../src/index.ts'),
         },
     },

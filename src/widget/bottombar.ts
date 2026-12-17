@@ -12,6 +12,11 @@ import { DropdownMenu } from '@luxalgo/vela-ui/dropdown-menu';
 import { Tooltip } from '@luxalgo/vela-ui/tooltip';
 import { iconEl, registerIcon } from '@luxalgo/vela-ui/icons';
 import { injectChromeStyles } from '../ui/chromeStyles';
+import { attachDockMagnify, type DockMagnifyHandle } from '../ui/dockMagnify';
+import {
+    RESEARCH_SECTIONS,
+    type ResearchSectionId,
+} from './market-research-dialog';
 import { timezoneMenuRows, tzButtonLabel, resolveTimezone } from './timezones';
 import { css } from '@luxalgo/vela-ui/css';
 import { t } from '@luxalgo/vela-ui/t';
@@ -83,7 +88,56 @@ const CSS = css`@layer vela.chrome {
 .vela-bb-range:hover { background: ${t.hover}; color: ${t.fg.bright}; }
 .vela-bb-range:active { transform: scale(0.94); }
 .vela-bb-range[data-active='1'] { color: ${t.fg.bright}; background: ${t.hover}; }
-.vela-bb-spacer { flex: 1 1 auto; }
+.vela-bb-spacer:where(:not([hidden])) { display: block; flex: 1 1 auto; min-width: 8px; }
+.vela-bb-tools {
+    display: none;
+    align-items: center;
+    gap: 4px;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 0 8px;
+}
+[data-vela-terminal-style='bloomberg'] .vela-bb-tools:where(:not([hidden])) {
+    display: flex;
+}
+[data-vela-terminal-style='bloomberg'] .vela-bb-spacer {
+    display: none;
+}
+.vela-bb-tools::-webkit-scrollbar { display: none; }
+.vela-bb-tool {
+    all: unset;
+    box-sizing: border-box;
+    flex: none;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 8px;
+    border-radius: ${t.radius.md};
+    border: 1px solid ${t.border};
+    background: ${t.surface.elev};
+    color: ${t.fg.muted};
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+        background ${t.dur.fast} ${t.ease},
+        color ${t.dur.fast} ${t.ease},
+        border-color ${t.dur.fast} ${t.ease},
+        transform ${t.dur.fast} ${t.ease};
+}
+.vela-bb-tool:hover { background: ${t.hover}; color: ${t.fg.bright}; border-color: ${t.border.strong}; }
+.vela-bb-tool:active { transform: scale(0.95); }
+.vela-bb-tool[data-dock-mag='1'] {
+    transition:
+        background ${t.dur.fast} ${t.ease},
+        color ${t.dur.fast} ${t.ease},
+        border-color ${t.dur.fast} ${t.ease};
+}
+.vela-bb-tool .vela-icon { width: 12px; height: 12px; flex: none; }
 .vela-bb-clock { font-variant-numeric: tabular-nums; color: ${t.fg.bright}; font-weight: 600; }
 .vela-bb-tz {
     all: unset;
@@ -189,6 +243,8 @@ export interface BottombarOptions {
     onSettingsClick?: () => void;
     /** Open/toggle Pine Editor bottom strip. */
     onPineEditorClick?: () => void;
+    /** Open a market/equity research drawer from the bottom bar spacer strip. */
+    onResearchClick?: (section: ResearchSectionId) => void;
     /** The workspace's translator (labels, the clock, the zone menu). Absent: English. */
     i18n?: Translator;
 }
@@ -200,6 +256,22 @@ const TEXT = {
     extended: msg('widget.bottombar.extended', 'ETH'),
     chartSettings: msg('widget.bottombar.chartSettings', 'Chart settings'),
     pineEditor: msg('widget.bottombar.pineEditor', 'Pine Editor'),
+};
+
+const RESEARCH_TOOL_LABELS: Readonly<Record<ResearchSectionId, MessageLike>> = {
+    screener: msg('widget.bottombar.tool.screener', 'Screener'),
+    financials: msg('widget.bottombar.tool.financials', 'Financials'),
+    kpis: msg('widget.bottombar.tool.kpis', 'KPIs'),
+    quant: msg('widget.bottombar.tool.quant', 'Quant & Risk'),
+    valuation: msg('widget.bottombar.tool.valuation', 'Valuation'),
+    ltpi: msg('widget.bottombar.tool.ltpi', 'LTPI'),
+    wsa: msg('widget.bottombar.tool.wsa', 'WSA'),
+    earnings: msg('widget.bottombar.tool.earnings', 'Earnings'),
+    options: msg('widget.bottombar.tool.options', 'Options'),
+    ownership: msg('widget.bottombar.tool.ownership', 'Ownership'),
+    filings: msg('widget.bottombar.tool.filings', 'Filings'),
+    macro: msg('widget.bottombar.tool.macro', 'Macro'),
+    buzz: msg('widget.bottombar.tool.buzz', 'Buzz & News'),
 };
 
 /** The range chips' labels; a chip's id stays its identity. */
@@ -237,6 +309,10 @@ export class Bottombar {
     private readonly settingsBtn: HTMLButtonElement;
     private pineBtn: HTMLButtonElement | null = null;
     private pineLabelEl: HTMLElement | null = null;
+    private readonly researchButtons = new Map<ResearchSectionId, { btn: HTMLButtonElement; label: HTMLElement }>();
+    private readonly spacerEl: HTMLElement;
+    private readonly toolsStripEl: HTMLElement | null = null;
+    private toolsDockMag: DockMagnifyHandle | null = null;
 
     constructor(host: HTMLElement, opts: BottombarOptions) {
         this.i18n = opts.i18n ?? null;
@@ -275,6 +351,39 @@ export class Bottombar {
         }
         const spacer = doc.createElement('span');
         spacer.className = 'vela-bb-spacer';
+        this.spacerEl = spacer;
+        let toolsStrip: HTMLElement | null = null;
+        if (opts.onResearchClick) {
+            const strip = doc.createElement('div');
+            strip.className = 'vela-bb-tools';
+            strip.hidden = true;
+            for (const secId of RESEARCH_SECTIONS) {
+                const btn = doc.createElement('button');
+                btn.type = 'button';
+                btn.className = 'vela-bb-tool';
+                btn.dataset.researchTool = secId;
+                const labelText = this.t(RESEARCH_TOOL_LABELS[secId]);
+                btn.setAttribute('aria-label', labelText);
+                const icon = iconEl(`mr-${secId}`, doc);
+                if (icon) btn.appendChild(icon);
+                const lbl = doc.createElement('span');
+                lbl.textContent = labelText;
+                btn.appendChild(lbl);
+                btn.addEventListener('click', () => opts.onResearchClick?.(secId));
+                this.researchButtons.set(secId, { btn, label: lbl });
+                strip.appendChild(btn);
+            }
+            this.toolsDockMag = attachDockMagnify(strip, {
+                axis: 'x',
+                items: () => [...strip.querySelectorAll<HTMLElement>('.vela-bb-tool')],
+                intensity: 0.65,
+                origin: 'center bottom',
+                nudgePx: -2,
+                nudgeAxis: 'y',
+            });
+            toolsStrip = strip;
+            this.toolsStripEl = strip;
+        }
         // The clock lives INSIDE the timezone trigger: clicking the time opens the same
         // zone dropdown as clicking the zone label (one affordance, reference behavior).
         this.tzButton = doc.createElement('button');
@@ -312,7 +421,8 @@ export class Bottombar {
         settingsBtn.setAttribute('aria-label', this.t(TEXT.chartSettings));
         if (opts.onSettingsClick) settingsBtn.addEventListener('click', opts.onSettingsClick);
         this.settingsTip = new Tooltip(settingsBtn, { content: this.t(TEXT.chartSettings), triggerId: 'vela-bb-settings', host });
-        this.el.append(spacer, this.tzButton, session, settingsBtn);
+        if (toolsStrip) this.el.append(toolsStrip, spacer, this.tzButton, session, settingsBtn);
+        else this.el.append(spacer, this.tzButton, session, settingsBtn);
         host.appendChild(this.el);
 
         this.tzMenu = new DropdownMenu({
@@ -345,6 +455,14 @@ export class Bottombar {
         this.tzLabelEl.textContent = tzButtonLabel(this.displayZone);
         if (choiceChanged) this.tzMenu.setItems(this.tzItems()); // the rows only depend on the choice
         this.tick();
+    }
+
+    /** Show the bottom research toolbar strip only while Bloomberg terminal mode is active. */
+    setTerminalMode(mode: 'normal' | 'retro' | 'bloomberg'): void {
+        const showResearch = mode === 'bloomberg';
+        if (this.toolsStripEl) this.toolsStripEl.hidden = !showResearch;
+        this.spacerEl.hidden = showResearch;
+        this.toolsDockMag?.sync();
     }
 
     /** The zone the bar's clock and label render in. */
@@ -381,6 +499,7 @@ export class Bottombar {
     }
 
     destroy(): void {
+        this.toolsDockMag?.destroy();
         this.unsubClock();
         this.tzMenu.destroy();
         this.settingsTip?.destroy();
@@ -408,6 +527,12 @@ export class Bottombar {
             this.pineBtn.setAttribute('aria-label', this.t(TEXT.pineEditor));
             this.pineLabelEl.textContent = this.t(TEXT.pineEditor);
         }
+        for (const [id, entry] of this.researchButtons) {
+            const text = this.t(RESEARCH_TOOL_LABELS[id]);
+            entry.btn.setAttribute('aria-label', text);
+            entry.label.textContent = text;
+        }
+        this.toolsDockMag?.sync();
         this.tzMenu.setItems(this.tzItems());
         this.tick();
     }
