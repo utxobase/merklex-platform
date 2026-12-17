@@ -101,7 +101,7 @@ import { rendererLayers, foldBaseModulation, type RendererLayerArgs, type Render
 import { stackLayers } from './core/layerStacking';
 import { layerAbove, layerBelow, loweredZ, priceStack, raisedZ, untie, type StackEntry } from './core/overlayStack';
 import { applyAttributionMarkTheme, attributionMarkColor, createAttributionMark, createCustomMark } from './chrome/AttributionMark';
-import { mountMedusaLoadingContent, startMedusaLoadingPopup, startMedusaStartupOverlay, type MedusaOverlayHandle } from './chrome/MedusaStartupOverlay';
+import { mountMedusaLoadingContent, startMedusaAlternatingOverlay, startMedusaStartupOverlay, type MedusaOverlayHandle } from './chrome/MedusaStartupOverlay';
 import { rasterizeOverlay } from '../shared/dom-raster';
 import type { HostSettingsSection } from './chrome/SettingsDialog';
 import { settingsIdCatalog } from './chrome/settings-visibility';
@@ -843,7 +843,7 @@ export class NativeRenderer implements IChartRenderer {
             justifyContent: 'center',
             pointerEvents: 'none',
         });
-        this.loadingDispose = mountMedusaLoadingContent(el);
+        this.loadingDispose = mountMedusaLoadingContent(el, { channel: 'chart-frame', coalesceWindowMs: 250 });
         this.wrapper.appendChild(el); // appended last ⇒ above the canvases, still under dialogs
         this.loadingEl = el;
     }
@@ -1748,7 +1748,7 @@ export class NativeRenderer implements IChartRenderer {
         this.wrapper.appendChild(this.attributionEl);
         container.appendChild(this.wrapper);
         this.medusaStartup?.destroy();
-        this.medusaStartup = this.loadingEl ? null : startMedusaStartupOverlay(this.wrapper);
+        this.medusaStartup = this.loadingEl ? null : startMedusaStartupOverlay(this.wrapper, { channel: 'chart-frame', coalesceWindowMs: 250 });
         this.applyRootAttributes();
         this.applyBackground();
 
@@ -5135,13 +5135,15 @@ export class NativeRenderer implements IChartRenderer {
             : createAttributionMark(document, this.theme.background, this.i18n, () => this.playMedusaEasterEgg());
     }
 
-    /** Replay the 6s Medusa cube-dissolve loading animation as a non-blocking easter egg. */
+    /** Replay an alternating Medusa animation (cube dissolve, then drawing) as a non-blocking easter egg. */
     private playMedusaEasterEgg(): void {
         if (!this.wrapper || this.loadingEl) return;
         this.medusaStartup?.destroy();
         this.medusaStartup = null;
         this.medusaEasterEgg?.destroy();
-        this.medusaEasterEgg = startMedusaLoadingPopup(this.wrapper);
+        this.medusaEasterEgg = startMedusaAlternatingOverlay(this.wrapper, {
+            channel: 'medusa-corner',
+        });
     }
 
     /** Swap the mark in place — the content kind changed (built-in ↔ host-supplied). */

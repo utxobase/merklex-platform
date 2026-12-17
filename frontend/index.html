@@ -18,182 +18,562 @@
         />
         <link rel="apple-touch-icon" sizes="180x180" href="./icons/medusa-180.png" />
         <style>
+            :root {
+                --bg: #07080b;
+                --bg-0: #07080b;
+                --bg-1: #0c0e14;
+                --ink: #e2e7f0;
+                --muted: #8b93a7;
+                --crimson: #ef1823;
+                --mark: #ef1823;
+                --crimson-glow: rgba(239, 24, 35, 0.36);
+                --pearl: #f5f6fa;
+                --cyan-accent: #67e8f9;
+                --border: rgba(255, 255, 255, 0.1);
+            }
+            *,
+            *::before,
+            *::after {
+                box-sizing: border-box;
+            }
             html,
             body {
                 margin: 0;
-                height: 100%;
+                min-height: 100%;
                 background:
-                    radial-gradient(640px 320px at 50% 24%, rgba(234, 88, 12, 0.11), transparent 70%),
-                    #151619;
-                color: #d1d4dc;
-                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
-                display: flex;
-                align-items: center;
-                justify-content: center;
+                    radial-gradient(900px 620px at 24% 48%, rgba(239, 24, 35, 0.12), transparent 64%),
+                    radial-gradient(640px 440px at 84% 24%, rgba(103, 232, 249, 0.06), transparent 62%),
+                    linear-gradient(135deg, var(--bg-0) 0%, var(--bg-1) 55%, #090a0e 100%);
+                color: var(--ink);
+                font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+                overflow-x: hidden;
             }
-            main {
-                text-align: center;
-                padding: clamp(20px, 4vw, 28px) clamp(16px, 4vw, 24px);
-                width: 100%;
-                max-width: 560px;
-                box-sizing: border-box;
+            /* Subtle cyber perspective grid backdrop */
+            .cyber-grid {
+                position: fixed;
+                inset: 0;
+                pointer-events: none;
+                z-index: 0;
+                background-image:
+                    linear-gradient(to right, rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+                    linear-gradient(to bottom, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+                background-size: 56px 56px;
+                mask-image: radial-gradient(ellipse 85% 75% at 40% 50%, #000 35%, transparent 100%);
+            }
+            .hero-shell {
+                position: relative;
+                z-index: 2;
+                min-height: 100svh;
+                max-width: 1480px;
+                margin: 0 auto;
+                padding: clamp(24px, 4vw, 56px) clamp(20px, 4.5vw, 64px);
+                display: grid;
+                grid-template-columns: minmax(360px, 52%) minmax(340px, 48%);
+                align-items: center;
+                gap: clamp(24px, 4vw, 56px);
+            }
+            .command-pane {
+                display: flex;
+                flex-direction: column;
+                gap: 22px;
+                position: relative;
+                z-index: 10;
+            }
+            .eyebrow {
+                display: inline-flex;
+                align-items: center;
+                gap: 10px;
+                width: fit-content;
+                padding: 6px 12px;
+                border-radius: 999px;
+                background: rgba(255, 255, 255, 0.04);
+                border: 1px solid rgba(255, 255, 255, 0.11);
+                backdrop-filter: blur(12px);
+                font-size: 11px;
+                letter-spacing: 0.14em;
+                text-transform: uppercase;
+                color: #b7c0d6;
+            }
+            .eyebrow-dot {
+                width: 7px;
+                height: 7px;
+                border-radius: 50%;
+                background: var(--crimson);
+                box-shadow: 0 0 12px var(--crimson);
+                animation: beacon 2.4s ease-in-out infinite;
+            }
+            @keyframes beacon {
+                0%,
+                100% {
+                    opacity: 1;
+                    transform: scale(1);
+                }
+                50% {
+                    opacity: 0.45;
+                    transform: scale(0.8);
+                }
             }
             .brand {
-                display: inline-flex;
+                display: flex;
                 align-items: center;
-                justify-content: center;
-                gap: clamp(10px, 2.4vw, 14px);
-                margin-bottom: 10px;
+                gap: 16px;
             }
             .brand-mark {
-                width: clamp(34px, 6.5vw, 48px);
-                height: clamp(34px, 6.5vw, 48px);
-                display: inline-flex;
-                align-items: center;
-                justify-content: center;
-                flex: none;
+                width: 54px;
+                height: 54px;
+                border-radius: 14px;
+                background:
+                    radial-gradient(circle at 30% 25%, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.03));
+                border: 1px solid rgba(255, 255, 255, 0.14);
+                box-shadow:
+                    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+                    0 10px 28px rgba(0, 0, 0, 0.45);
+                display: grid;
+                place-items: center;
+                overflow: hidden;
+                flex-shrink: 0;
             }
             .brand-mark img {
-                width: clamp(34px, 6.5vw, 48px);
-                height: clamp(34px, 6.5vw, 48px);
+                width: 40px;
+                height: 40px;
                 object-fit: contain;
-                display: block;
             }
             h1 {
-                font-size: clamp(21px, 4.5vw, 26px);
-                font-weight: 600;
-                letter-spacing: -0.02em;
-                color: #f0f3fa;
                 margin: 0;
+                font-size: clamp(34px, 4.4vw, 56px);
+                font-weight: 700;
+                letter-spacing: -0.04em;
+                line-height: 1.02;
+                background: linear-gradient(110deg, #ffffff 10%, #d4dcf0 60%, #ff8f95 110%);
+                -webkit-background-clip: text;
+                background-clip: text;
+                color: transparent;
             }
-            p {
-                margin: 0 0 18px;
-                color: #868a96;
-                font-size: 13px;
-                line-height: 1.5;
+            .cyber-glitch {
+                position: relative;
+                display: inline-block;
+            }
+            .cyber-glitch::before,
+            .cyber-glitch::after {
+                content: attr(data-glitch);
+                position: absolute;
+                inset: 0;
+                pointer-events: none;
+                background: none;
+                -webkit-background-clip: border-box;
+                background-clip: border-box;
+                -webkit-text-fill-color: currentColor;
+            }
+            .cyber-glitch::before {
+                color: #22d3ee;
+                text-shadow: -2px 0 rgba(34, 211, 238, 0.9), 0 0 10px rgba(74, 222, 128, 0.5);
+                opacity: 0;
+            }
+            .cyber-glitch::after {
+                color: #ef1823;
+                text-shadow: 2px 0 rgba(239, 24, 35, 0.92), 0 0 8px rgba(74, 222, 128, 0.35);
+                opacity: 0;
+            }
+            .cyber-glitch[data-glitching='1'] {
+                text-shadow: 0 0 12px rgba(74, 222, 128, 0.45), 0 0 18px rgba(34, 211, 238, 0.35);
+            }
+            .cyber-glitch[data-glitching='1']::before {
+                animation: cyber-glitch-cyan 260ms infinite steps(1, end);
+            }
+            .cyber-glitch[data-glitching='1']::after {
+                animation: cyber-glitch-red 220ms infinite steps(1, end);
+            }
+            @keyframes cyber-glitch-cyan {
+                0%, 100% { clip-path: inset(10% 0 68% 0); transform: translate(-3px, -1px); opacity: 0.92; }
+                25% { clip-path: inset(46% 0 24% 0); transform: translate(3px, 1px); opacity: 0.88; }
+                50% { clip-path: inset(72% 0 6% 0); transform: translate(-2px, 0) skewX(6deg); opacity: 0.9; }
+                75% { clip-path: inset(22% 0 44% 0); transform: translate(2px, -1px); opacity: 0.85; }
+            }
+            @keyframes cyber-glitch-red {
+                0%, 100% { clip-path: inset(24% 0 46% 0); transform: translate(3px, 1px); opacity: 0.92; }
+                25% { clip-path: inset(64% 0 12% 0); transform: translate(-3px, -1px); opacity: 0.88; }
+                50% { clip-path: inset(8% 0 70% 0); transform: translate(2px, 0) skewX(-6deg); opacity: 0.9; }
+                75% { clip-path: inset(40% 0 26% 0); transform: translate(-2px, 1px); opacity: 0.86; }
+            }
+            /* Medusa boot glitch-load choreography before full landing UI reveals */
+            html[data-medusa-boot='booting'] .command-pane,
+            html[data-medusa-boot='booting'] #medusa-quote-marquee {
+                opacity: 0;
+                transform: translateX(22px) skewX(-3deg);
+                filter: blur(5px);
+                pointer-events: none;
+            }
+            html[data-medusa-boot='booting'] .orbit-ring {
+                opacity: 0.25;
+            }
+            html[data-medusa-boot='revealing'] .command-pane,
+            html[data-medusa-boot='revealing'] #medusa-quote-marquee {
+                animation: cyber-pane-reveal 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+            }
+            @keyframes cyber-pane-reveal {
+                0% { opacity: 0; transform: translateX(20px) skewX(-4deg); filter: blur(4px); }
+                22% { opacity: 0.65; transform: translateX(-5px) skewX(3deg); filter: blur(0); }
+                40% { opacity: 0.22; transform: translateX(6px) skewX(-2deg); }
+                62% { opacity: 0.92; transform: translateX(-2px) skewX(1deg); }
+                80% { opacity: 0.72; transform: translateX(1px); }
+                100% { opacity: 1; transform: none; filter: none; }
+            }
+            .lead {
+                margin: 0;
+                max-width: 52ch;
+                font-size: 15px;
+                line-height: 1.6;
+                color: var(--muted);
             }
             .status-pill {
                 display: inline-flex;
                 align-items: center;
-                gap: 7px;
-                padding: 5px 13px;
-                margin: 0 0 26px;
+                gap: 9px;
+                width: fit-content;
+                padding: 6px 13px;
                 border-radius: 999px;
-                background: #1c1d20;
-                border: 1px solid #2a2b30;
-                color: #a6aab8;
+                border: 1px solid rgba(255, 255, 255, 0.1);
+                background: rgba(15, 18, 26, 0.72);
+                backdrop-filter: blur(10px);
                 font-size: 12px;
+                color: #a6b0c5;
             }
-            .status-pill::before {
-                content: '';
-                width: 6px;
-                height: 6px;
-                border-radius: 999px;
-                background: #ea580c;
-                box-shadow: 0 0 8px rgba(234, 88, 12, 0.65);
+            .status-pill[data-ok='true'] {
+                border-color: rgba(52, 211, 153, 0.36);
+                color: #a7f3d0;
+                box-shadow: 0 0 18px rgba(52, 211, 153, 0.08);
             }
-            nav {
-                display: flex;
+            .cards {
+                display: grid;
+                grid-template-columns: 1fr;
                 gap: 16px;
-                justify-content: center;
-                flex-wrap: wrap;
+                margin-top: 4px;
             }
             a.card {
-                display: block;
-                width: 232px;
-                padding: 22px 20px;
-                border: 1px solid #2a2b30;
+                position: relative;
+                display: grid;
+                grid-template-columns: 1fr auto;
+                align-items: center;
+                gap: 18px;
+                padding: 20px 22px;
                 border-radius: 16px;
-                background: linear-gradient(180deg, #1f2025 0%, #1a1b1f 100%);
-                color: inherit;
                 text-decoration: none;
-                text-align: left;
+                color: inherit;
+                background:
+                    radial-gradient(
+                        340px circle at var(--mx, 50%) var(--my, 50%),
+                        rgba(239, 24, 35, 0.16),
+                        rgba(103, 232, 249, 0.05) 38%,
+                        transparent 70%
+                    ),
+                    linear-gradient(155deg, rgba(22, 25, 34, 0.84) 0%, rgba(12, 14, 20, 0.92) 100%);
+                border: 1px solid rgba(255, 255, 255, 0.12);
+                box-shadow:
+                    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+                    0 16px 40px rgba(0, 0, 0, 0.45);
+                backdrop-filter: blur(18px);
+                overflow: hidden;
                 transition:
-                    border-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
                     transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
-                    box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1),
-                    background 200ms cubic-bezier(0.22, 1, 0.36, 1);
-                animation: card-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+                    border-color 200ms ease,
+                    box-shadow 220ms ease;
             }
-            a.card:nth-child(2) {
-                animation-delay: 60ms;
+            /* HUD corner brackets */
+            a.card::before,
+            a.card::after {
+                content: '';
+                position: absolute;
+                width: 14px;
+                height: 14px;
+                pointer-events: none;
+                transition: border-color 180ms ease, transform 200ms ease;
+            }
+            a.card::before {
+                top: 8px;
+                left: 8px;
+                border-top: 1.5px solid rgba(255, 255, 255, 0.28);
+                border-left: 1.5px solid rgba(255, 255, 255, 0.28);
+                border-top-left-radius: 4px;
+            }
+            a.card::after {
+                bottom: 8px;
+                right: 8px;
+                border-bottom: 1.5px solid rgba(255, 255, 255, 0.28);
+                border-right: 1.5px solid rgba(255, 255, 255, 0.28);
+                border-bottom-right-radius: 4px;
             }
             a.card:hover {
-                border-color: rgba(234, 88, 12, 0.72);
-                background: linear-gradient(180deg, #24262c 0%, #1c1d22 100%);
-                transform: translateY(-4px);
+                transform: translateY(-2px);
+                border-color: rgba(239, 24, 35, 0.56);
                 box-shadow:
-                    0 14px 32px rgba(0, 0, 0, 0.48),
-                    0 0 0 1px rgba(234, 88, 12, 0.16);
+                    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+                    0 22px 54px rgba(0, 0, 0, 0.6),
+                    0 0 28px rgba(239, 24, 35, 0.16);
             }
-            a.card:active {
-                transform: translateY(-1px) scale(0.985);
+            a.card:hover::before,
+            a.card:hover::after {
+                border-color: var(--crimson);
             }
-            @keyframes card-in {
-                from {
-                    opacity: 0;
-                    transform: translateY(10px) scale(0.97);
+            a.card[data-striking='1'] {
+                border-color: rgba(239, 24, 35, 0.85);
+                box-shadow:
+                    0 0 36px rgba(239, 24, 35, 0.28),
+                    inset 0 0 18px rgba(239, 24, 35, 0.12);
+            }
+            a.card.is-struck {
+                transform: scale(0.985);
+                border-color: #ffffff;
+                box-shadow:
+                    0 0 56px rgba(239, 24, 35, 0.65),
+                    inset 0 0 28px rgba(239, 24, 35, 0.3);
+                animation: strike-pulse 280ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+            }
+            @keyframes strike-pulse {
+                0% {
+                    transform: scale(1);
                 }
-                to {
-                    opacity: 1;
-                    transform: translateY(0) scale(1);
+                35% {
+                    transform: scale(0.965) translateX(3px);
                 }
+                100% {
+                    transform: scale(0.99);
+                }
+            }
+            .card-body {
+                display: flex;
+                flex-direction: column;
+                gap: 8px;
+                min-width: 0;
+            }
+            .card-meta {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                font-size: 10px;
+                letter-spacing: 0.16em;
+                text-transform: uppercase;
+                color: #7ee7f8;
+                font-weight: 600;
+            }
+            .card-meta-tag {
+                padding: 2px 7px;
+                border-radius: 4px;
+                background: rgba(103, 232, 249, 0.1);
+                border: 1px solid rgba(103, 232, 249, 0.24);
             }
             .card-head {
                 display: flex;
                 align-items: center;
-                justify-content: space-between;
-                margin-bottom: 8px;
+                gap: 10px;
             }
-            a.card b {
-                display: block;
-                font-size: 15px;
-                font-weight: 600;
-                color: #f0f3fa;
+            .card-head b {
+                font-size: 18px;
+                font-weight: 650;
+                letter-spacing: -0.02em;
+                color: var(--pearl);
             }
             .card-arrow {
-                color: #5f6573;
-                font-size: 14px;
-                transition: color 200ms ease, transform 200ms ease;
+                color: #f87171;
+                font-size: 15px;
+                transition: transform 180ms ease;
             }
             a.card:hover .card-arrow {
-                color: #fb923c;
-                transform: translateX(2px);
+                transform: translateX(4px);
             }
-            a.card span {
-                display: block;
-                font-size: 12px;
-                color: #868a96;
-                line-height: 1.55;
+            .card-desc {
+                font-size: 13px;
+                line-height: 1.52;
+                color: var(--muted);
+            }
+            .card-schematic {
+                width: 96px;
+                height: 64px;
+                border-radius: 10px;
+                background: rgba(7, 9, 14, 0.72);
+                border: 1px solid rgba(255, 255, 255, 0.08);
+                display: grid;
+                place-items: center;
+                flex-shrink: 0;
+                padding: 8px;
+            }
+            .card-schematic svg {
+                width: 100%;
+                height: 100%;
+                overflow: visible;
+            }
+            /* Right half interactive Medusa hero stage */
+            .stage-pane {
+                position: relative;
+                display: grid;
+                place-items: center;
+                min-height: clamp(460px, 82svh, 860px);
+                width: 100%;
+            }
+            .orbit-ring {
+                position: absolute;
+                width: min(88%, 680px);
+                aspect-ratio: 1 / 1;
+                border-radius: 50%;
+                border: 1px dashed rgba(255, 255, 255, 0.08);
+                pointer-events: none;
+                animation: orbit-spin 42s linear infinite;
+            }
+            .orbit-ring--inner {
+                width: min(68%, 520px);
+                border-style: solid;
+                border-color: rgba(239, 24, 35, 0.14);
+                animation-direction: reverse;
+                animation-duration: 28s;
+            }
+            @keyframes orbit-spin {
+                to {
+                    transform: rotate(360deg);
+                }
+            }
+            #medusa-stage {
+                position: relative;
+                width: min(100%, 720px);
+                aspect-ratio: 1 / 1;
+                display: grid;
+                place-items: center;
+                border-radius: 50%;
+                background: radial-gradient(
+                    circle at 50% 48%,
+                    rgba(255, 255, 255, 0.055) 0%,
+                    rgba(239, 24, 35, 0.04) 44%,
+                    transparent 72%
+                );
+                transition: filter 220ms ease;
+                touch-action: none;
+            }
+            #medusa-stage svg {
+                width: 100%;
+                height: 100%;
+                overflow: visible;
+            }
+            #medusa-stage[data-dragging-snake] {
+                filter: drop-shadow(0 0 28px rgba(255, 255, 255, 0.24));
+            }
+            #medusa-stage[data-striking-snake] {
+                filter: drop-shadow(0 0 38px rgba(239, 24, 35, 0.45));
+            }
+            .stage-hint {
+                position: absolute;
+                bottom: 6px;
+                left: 50%;
+                transform: translateX(-50%);
+                padding: 6px 14px;
+                border-radius: 999px;
+                background: rgba(12, 14, 20, 0.78);
+                border: 1px solid rgba(255, 255, 255, 0.1);
+                backdrop-filter: blur(10px);
+                font-size: 11px;
+                letter-spacing: 0.08em;
+                text-transform: uppercase;
+                color: #9ba5bc;
+                white-space: nowrap;
+                pointer-events: none;
+            }
+            @media (max-width: 920px) {
+                .hero-shell {
+                    grid-template-columns: 1fr;
+                    padding: 24px 18px 40px;
+                    gap: 24px;
+                }
+                .stage-pane {
+                    min-height: 360px;
+                }
+                #medusa-stage {
+                    width: min(94vw, 440px);
+                }
+                .stage-hint {
+                    font-size: 10px;
+                }
+            }
+            @media (max-width: 520px) {
+                a.card {
+                    grid-template-columns: 1fr;
+                    padding: 16px;
+                }
+                .card-schematic {
+                    display: none;
+                }
+            }
+            @media (prefers-reduced-motion: reduce) {
+                .orbit-ring,
+                .eyebrow-dot,
+                h1.cyber-glitch,
+                .cyber-glitch::before,
+                .cyber-glitch::after {
+                    animation: none;
+                }
+                .cyber-glitch::before,
+                .cyber-glitch::after {
+                    display: none;
+                }
+                html[data-medusa-boot] .command-pane {
+                    opacity: 1;
+                    transform: none;
+                    filter: none;
+                    animation: none;
+                }
             }
         </style>
     </head>
     <body>
-        <main>
-            <div class="brand">
-                <span class="brand-mark" aria-hidden="true">
-                    <img src="./icons/medusa-180.png" alt="" />
-                </span>
-                <h1>Merklex</h1>
-            </div>
-            <p>Choose a charting surface powered by Merkle, Firebase Auth, and PostgreSQL sync.</p>
-            <div class="status-pill" id="status-pill">Checking services…</div>
-            <nav>
-                <a class="card" href="./widget.html">
-                    <div class="card-head">
-                        <b>Single chart</b>
-                        <span class="card-arrow" aria-hidden="true">→</span>
-                    </div>
-                    <span>Full chart widget with topbar, pickers, indicators, drawings, and status line.</span>
-                </a>
-                <a class="card" href="./workspace.html">
-                    <div class="card-head">
-                        <b>MerkleWorkspace</b>
-                        <span class="card-arrow" aria-hidden="true">→</span>
-                    </div>
-                    <span>Multi-chart grid: synchronized layouts, tabs, watchlist, Pine editor, and saved views.</span>
-                </a>
-            </nav>
+        <div class="cyber-grid" aria-hidden="true"></div>
+        <main class="hero-shell">
+            <section class="stage-pane" aria-label="Interactive Medusa Hero">
+                <div class="orbit-ring" aria-hidden="true"></div>
+                <div class="orbit-ring orbit-ring--inner" aria-hidden="true"></div>
+                <div id="medusa-stage"></div>
+            </section>
+            <section class="command-pane">
+                <div class="brand">
+                    <span class="brand-mark" aria-hidden="true">
+                        <img src="./icons/medusa-180.png" alt="" />
+                    </span>
+                    <h1 class="cyber-glitch" data-glitch="Merklex">Merklex</h1>
+                </div>
+                <nav class="cards" aria-label="Charting surfaces">
+                    <a class="card" href="./widget.html">
+                        <div class="card-body">
+                            <div class="card-head">
+                                <b class="cyber-glitch" data-glitch="Single chart">Single chart</b>
+                                <span class="card-arrow" aria-hidden="true">→</span>
+                            </div>
+                        </div>
+                        <div class="card-schematic" aria-hidden="true">
+                            <svg viewBox="0 0 80 50" fill="none">
+                                <line x1="6" y1="42" x2="74" y2="42" stroke="rgba(255,255,255,0.16)" stroke-width="1" />
+                                <path d="M8 34 L22 28 L34 31 L48 16 L60 22 L72 9" stroke="#67e8f9" stroke-width="1.8" stroke-linecap="round" />
+                                <rect x="18" y="21" width="5" height="12" rx="1" fill="rgba(255,255,255,0.75)" />
+                                <rect x="31" y="25" width="5" height="11" rx="1" fill="#ef1823" />
+                                <rect x="45" y="13" width="5" height="14" rx="1" fill="rgba(255,255,255,0.85)" />
+                                <rect x="69" y="8" width="5" height="12" rx="1" fill="#ef1823" />
+                            </svg>
+                        </div>
+                    </a>
+                    <a class="card" href="./workspace.html">
+                        <div class="card-body">
+                            <div class="card-head">
+                                <b class="cyber-glitch" data-glitch="MerkleWorkspace">MerkleWorkspace</b>
+                                <span class="card-arrow" aria-hidden="true">→</span>
+                            </div>
+                        </div>
+                        <div class="card-schematic" aria-hidden="true">
+                            <svg viewBox="0 0 80 50" fill="none">
+                                <rect x="6" y="6" width="32" height="17" rx="3" stroke="rgba(255,255,255,0.55)" stroke-width="1.3" />
+                                <rect x="42" y="6" width="32" height="17" rx="3" stroke="rgba(103,232,249,0.75)" stroke-width="1.3" />
+                                <rect x="6" y="27" width="32" height="17" rx="3" stroke="rgba(239,24,35,0.8)" stroke-width="1.3" />
+                                <rect x="42" y="27" width="32" height="17" rx="3" stroke="rgba(255,255,255,0.35)" stroke-width="1.3" />
+                                <path d="M10 17 L18 13 L25 16 L33 10" stroke="#ffffff" stroke-width="1.3" stroke-linecap="round" />
+                                <path d="M46 39 L55 34 L62 36 L70 30" stroke="#ef1823" stroke-width="1.3" stroke-linecap="round" />
+                            </svg>
+                        </div>
+                    </a>
+                </nav>
+            </section>
         </main>
         <script type="module" src="./src/landing.ts"></script>
     </body>

@@ -34,6 +34,7 @@ import { registerGeminiPanel } from '../src/widget/gemini';
 import { registerPlaygroundLink } from '../src/widget/playground-link';
 import { registerChristmasSnow } from '../src/widget/christmas-snow';
 import { registerEasterBunny } from '../src/widget/easter-bunny';
+import { registerMedusaDraw } from '../src/widget/medusa-draw';
 
 registerWatchlistPanel();
 registerPineEditorPanel();
@@ -45,6 +46,7 @@ registerGeminiPanel();
 registerPlaygroundLink();
 registerChristmasSnow();
 registerEasterBunny();
+registerMedusaDraw();
 
 // The playground's CUSTOM persistence (shared with the workspace page): with `persist`
 // on, the shell saves and restores EVERYTHING through this adapter — prefs, renderer

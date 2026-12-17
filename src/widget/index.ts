@@ -68,6 +68,17 @@ export {
     EASTER_BUNNY_ACTION_ID,
     type EasterBunnyOptions,
 } from './easter-bunny';
+export {
+    registerMedusaDraw,
+    mountMedusaDrawIfRegistered,
+    MEDUSA_DRAW_ACTION_ID,
+    type MedusaDrawOptions,
+} from './medusa-draw';
+export {
+    mountMedusaLandingHero,
+    type MedusaHeroHandle,
+    type MedusaHeroOptions,
+} from './medusa-hero';
 export { type TerminalStyleMode } from './terminal-modes';
 export { listMyScripts, saveMyScript, deleteMyScript, hydrateMyScripts, onMyScriptsChange, type SavedScript, type SavedScriptLanguage } from './my-scripts';
 export {

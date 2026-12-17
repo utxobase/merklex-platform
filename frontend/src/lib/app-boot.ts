@@ -15,6 +15,7 @@ import {
     registerPlaygroundLink,
     registerChristmasSnow,
     registerEasterBunny,
+    registerMedusaDraw,
 } from '@luxalgo/vela/widget';
 import { VelaWorkspace, type VelaWorkspaceOptions } from '@luxalgo/vela/workspace';
 import { createCloudSyncCoordinator } from './cloud-storage';
@@ -41,6 +42,7 @@ function ensurePanelsRegistered(): void {
     registerPlaygroundLink();
     registerChristmasSnow();
     registerEasterBunny();
+    registerMedusaDraw();
 }
 
 export interface BootSurfaceOptions {

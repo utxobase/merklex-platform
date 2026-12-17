@@ -1276,7 +1276,7 @@ export class BarReplayBar {
         if (loading && !this.destroyed) {
             this.host.dataset.velaReplayLoading = '1';
             if (!this.loadingDispose) {
-                this.loadingDispose = mountMedusaLoadingContent(this.loadingLogoEl);
+                this.loadingDispose = mountMedusaLoadingContent(this.loadingLogoEl, { channel: 'replay-loading' });
             }
             this.loadingEl.hidden = false;
             return;
@@ -1466,7 +1466,7 @@ export class BarReplayBar {
                 const span = bounds.last - bounds.first;
                 const rewind = Math.min(span * 0.3, 60 * 3600_000);
                 const from = Math.max(bounds.first, bounds.last - rewind);
-                await this.startAtTimestamp(from);
+                await this.deps.replay.start({ from });
             } else {
                 this.enterPick();
             }

@@ -2672,6 +2672,7 @@ export interface VelaCoreMessageCatalog {
     'widget.login.switchToSignIn': string;
     'widget.login.switchToSignUp': string;
     'widget.login.useGoogle': string;
+    'widget.medusaDraw.label': string;
     'widget.mobileBar.chartSettings': string;
     'widget.mobileBar.drawings': string;
     'widget.mobileBar.indicators': string;
@@ -3056,6 +3057,10 @@ export interface VelaCoreMessageCatalog {
     'workspace.settings.movableToolbarIcons': string;
     'workspace.settings.postmarketColor': string;
     'workspace.settings.premarketColor': string;
+    'workspace.settings.quoteMarquee': string;
+    'workspace.settings.quoteMarqueeEnable': string;
+    'workspace.settings.quoteMarqueePlaceholder': string;
+    'workspace.settings.quoteMarqueeText': string;
     'workspace.settings.regularHours': string;
     'workspace.settings.replayWatermark': string;
     'workspace.settings.rightToolbar': string;

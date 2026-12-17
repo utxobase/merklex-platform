@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mountMedusaLoadingContent, startMedusaLoadingPopup, startMedusaStartupOverlay } from '../src/renderers/native/chrome/MedusaStartupOverlay';
+import {
+    mountMedusaLoadingContent,
+    nextMedusaAnimationKind,
+    resetMedusaSessionBurst,
+    startMedusaAlternatingOverlay,
+    startMedusaDrawOverlay,
+    startMedusaLoadingPopup,
+    startMedusaStartupOverlay,
+} from '../src/renderers/native/chrome/MedusaStartupOverlay';
 
 type RawGlob = (pattern: string | readonly string[], options: { query: string; import: string; eager: true }) => Record<string, string>;
 type UrlGlob = (pattern: string | readonly string[], options: { query: string; import: string; eager: true }) => Record<string, string>;
@@ -167,13 +175,15 @@ describe('MedusaStartupOverlay & loading animation', () => {
         expect(animations.every((a) => a.cancelled)).toBe(true);
     });
 
-    it('mounts large looping Medusa cube-dissolve loading mosaic and cancels cleanly on finish', () => {
+    it('alternates loading content one by one between cube dissolve and looping step-by-step drawing', () => {
         const { host, animations } = createFakeHost(false);
         const loadingHost = host.ownerDocument.createElement('div');
         loadingHost.className = 'vela-loading';
         host.appendChild(loadingHost);
+        const channel = {};
 
-        const dispose = mountMedusaLoadingContent(loadingHost);
+        // 1st loading cycle -> 6x6 cube dissolve mosaic
+        const disposeCube = mountMedusaLoadingContent(loadingHost, { channel });
         const badge = (loadingHost as unknown as FakeNode).children.find((c) => c.className === 'vela-medusa-badge');
         expect(badge?.style.width).toBe('clamp(88px, min(15.5vw, 23vh), 172px)');
         expect(badge?.style.height).toBe('clamp(88px, min(15.5vw, 23vh), 172px)');
@@ -185,8 +195,45 @@ describe('MedusaStartupOverlay & loading animation', () => {
         expect(animations).toHaveLength(36);
         expect(animations.every((a) => a.selector === 'vela-medusa-cube')).toBe(true);
 
-        dispose();
+        disposeCube();
         expect(animations.every((a) => a.cancelled)).toBe(true);
+
+        // 2nd loading cycle on same channel -> looping step-by-step stroke-drawing reveal
+        const animBeforeDraw = animations.length;
+        const disposeDraw = mountMedusaLoadingContent(loadingHost, { channel });
+        const drawStage = (loadingHost as unknown as FakeNode).children.find((c) => c.className === 'vela-medusa-draw-stage');
+        expect(drawStage).toBeDefined();
+        expect(drawStage?.style.width).toBe('clamp(88px, min(15.5vw, 23vh), 172px)');
+        expect(drawStage?.innerHTML).toContain('data:image/png;base64,');
+        expect(animations.length - animBeforeDraw).toBe(24);
+        disposeDraw();
+        expect(animations.every((a) => a.cancelled)).toBe(true);
+
+        // 3rd loading cycle -> back to cube dissolve cleanly
+        const disposeCubeAgain = mountMedusaLoadingContent(loadingHost, { channel });
+        expect((loadingHost as unknown as FakeNode).children.some((c) => c.className === 'vela-medusa-badge')).toBe(true);
+        disposeCubeAgain();
+    });
+
+    it('alternates startMedusaAlternatingOverlay cleanly across triggers (cube -> draw -> cube)', () => {
+        const { host } = createFakeHost(false);
+        const hostNode = host as unknown as FakeNode;
+        const channel = {};
+
+        const first = startMedusaAlternatingOverlay(host, { channel });
+        expect(first.kind).toBe('cube');
+        expect(hostNode.children.some((c) => c.className === 'vela-medusa-easter-egg')).toBe(true);
+        first.destroy();
+
+        const second = startMedusaAlternatingOverlay(host, { channel });
+        expect(second.kind).toBe('draw');
+        expect(hostNode.children.some((c) => c.className === 'vela-medusa-draw')).toBe(true);
+        second.destroy();
+
+        const third = startMedusaAlternatingOverlay(host, { channel });
+        expect(third.kind).toBe('cube');
+        expect(hostNode.children.some((c) => c.className === 'vela-medusa-easter-egg')).toBe(true);
+        third.destroy();
     });
 
     it('pops up the 6s Medusa cube-dissolve loading easter egg overlay and cleans up after 6000ms', () => {
@@ -229,6 +276,79 @@ describe('MedusaStartupOverlay & loading animation', () => {
 
         vi.advanceTimersByTime(360);
         expect(hasStartupOverlay()).toBe(false);
+    });
+
+    it('progressively draws the Medusa SVG ring, bust, hair, spiral, snakes, and tongues cleanly', () => {
+        const { host, animations } = createFakeHost(false);
+        const hostNode = host as unknown as FakeNode;
+        let doneCalls = 0;
+        const handle = startMedusaDrawOverlay(host, { durationMs: 5200, onDone: () => { doneCalls += 1; } });
+
+        const drawRoot = hostNode.children.find((c) => c.className === 'vela-medusa-draw');
+        expect(drawRoot).toBeDefined();
+        expect(drawRoot?.getAttribute('aria-hidden')).toBe('true');
+        expect(drawRoot?.style.pointerEvents).toBe('none');
+
+        const stage = drawRoot?.children.find((c) => c.className === 'vela-medusa-draw-stage');
+        expect(stage?.style.background).toBe('transparent');
+        expect(stage?.style.border).toBe('none');
+        expect(stage?.innerHTML).toContain('pathLength="1000"');
+        expect(stage?.innerHTML).toContain('data:image/png;base64,');
+        // 11 sequential mask brush paths + 11 guide traces + 1 full-mask fill + 1 stage envelope = 24 animations
+        expect(animations).toHaveLength(24);
+        const envelope = animations.find((a) => a.selector === 'vela-medusa-draw-stage')!;
+        const fillAnim = animations.find((a) => a.selector === 'vela-medusa-draw-fill')!;
+        const strokeEndTimes = animations
+            .filter((a) => a.selector.startsWith('vela-medusa-draw-maskpath'))
+            .map((a) => Number(a.options.delay ?? 0) + Number(a.options.duration ?? 0));
+        const fillEndMs = Number(fillAnim.options.delay ?? 0) + Number(fillAnim.options.duration ?? 0);
+        const fadeStartOffset = Number(envelope.keyframes[2]?.offset ?? 0);
+        const fadeStartMs = fadeStartOffset * Number(envelope.options.duration ?? 0);
+        expect(fadeStartMs).toBeGreaterThan(Math.max(...strokeEndTimes, fillEndMs));
+
+        vi.advanceTimersByTime(Number(envelope.options.duration ?? 5200) + 50);
+        expect(doneCalls).toBe(1);
+        expect(hostNode.children.some((c) => c.className === 'vela-medusa-draw')).toBe(false);
+        expect(animations.every((a) => a.cancelled)).toBe(true);
+
+        // Early destroy cancels cleanly without invoking onDone
+        let earlyDone = 0;
+        const second = startMedusaDrawOverlay(host, { durationMs: 5200, onDone: () => { earlyDone += 1; } });
+        expect(hostNode.children.some((c) => c.className === 'vela-medusa-draw')).toBe(true);
+        second.destroy();
+        expect(hostNode.children.some((c) => c.className === 'vela-medusa-draw')).toBe(false);
+        expect(earlyDone).toBe(0);
+        handle.destroy();
+    });
+
+    it('persists alternating cycle across simulated page refreshes and coalesces 4-cell boot bursts', () => {
+        const backing = new Map<string, string>();
+        vi.stubGlobal('localStorage', {
+            getItem: (k: string) => (backing.has(k) ? backing.get(k)! : null),
+            setItem: (k: string, v: string) => { backing.set(k, String(v)); },
+            removeItem: (k: string) => { backing.delete(k); },
+        });
+        try {
+            // Page Load #1: 4 cells mount + start loading in same 250ms burst -> all show cube dissolve
+            resetMedusaSessionBurst();
+            for (let cell = 0; cell < 4; cell += 1) {
+                expect(nextMedusaAnimationKind('chart-frame', { coalesceWindowMs: 250 })).toBe('cube');
+            }
+            expect(backing.get('vela-medusa-alt-v1:chart-frame')).toBe('cube');
+
+            // Simulated Browser Page Refresh #2 (burst timestamps cleared, localStorage kept) -> drawing
+            resetMedusaSessionBurst();
+            for (let cell = 0; cell < 4; cell += 1) {
+                expect(nextMedusaAnimationKind('chart-frame', { coalesceWindowMs: 250 })).toBe('draw');
+            }
+            expect(backing.get('vela-medusa-alt-v1:chart-frame')).toBe('draw');
+
+            // Simulated Browser Page Refresh #3 -> back to cube dissolve
+            resetMedusaSessionBurst();
+            expect(nextMedusaAnimationKind('chart-frame', { coalesceWindowMs: 250 })).toBe('cube');
+        } finally {
+            vi.unstubAllGlobals();
+        }
     });
 
     it('wires PWA web app manifests and Medusa icons across frontend and playground HTML entry points', () => {

@@ -27,6 +27,7 @@ import { registerGeminiPanel } from "../src/widget/gemini";
 import { registerPlaygroundLink } from "../src/widget/playground-link";
 import { registerChristmasSnow } from "../src/widget/christmas-snow";
 import { registerEasterBunny } from "../src/widget/easter-bunny";
+import { registerMedusaDraw } from "../src/widget/medusa-draw";
 
 // Register the right-side panels BEFORE constructing the workspace — the contribution
 // rule. Opening one closes the others (dock exclusivity).
@@ -40,6 +41,7 @@ registerGeminiPanel();
 registerPlaygroundLink();
 registerChristmasSnow();
 registerEasterBunny();
+registerMedusaDraw();
 
 const ws = new VelaWorkspace("#workspace", {
   layout: "4",

@@ -22,6 +22,7 @@ import { Statusline, statuslineInkOf, type StatuslinePart } from '../widget/stat
 import { getDockMagnifySettings, setDockMagnifySettings } from '../ui/dockMagnify';
 import { getToolbarDragEnabled, setToolbarDragEnabled } from '../ui/dragReorder';
 import { getEasterBunnyEnabled, setEasterBunnyEnabled } from '../ui/easterBunnyPrefs';
+import { getQuoteMarqueeSettings, setQuoteMarqueeSettings } from '../widget/quote-marquee';
 import { MarketStatusTracker } from '../widget/market-status';
 import { SessionShadingTracker, parseSessionSpec } from '../widget/session-shading';
 import { chartTimeframeOf, timeframeLabel, timeframeMs } from '../widget/timeframe';
@@ -118,6 +119,10 @@ const TEXT = {
     movableToolbarIcons: msg('workspace.settings.movableToolbarIcons', 'Movable toolbar icons'),
     easterEggs: msg('workspace.settings.easterEggs', 'Easter eggs'),
     easterBunny: msg('workspace.settings.easterBunny', 'Easter Bunny'),
+    quoteMarquee: msg('workspace.settings.quoteMarquee', 'Quote marquee'),
+    quoteMarqueeEnable: msg('workspace.settings.quoteMarqueeEnable', 'Show quote marquee'),
+    quoteMarqueeText: msg('workspace.settings.quoteMarqueeText', 'Custom quote'),
+    quoteMarqueePlaceholder: msg('workspace.settings.quoteMarqueePlaceholder', 'Enter scrolling quote…'),
     unitPx: msg('workspace.settings.unitPx', 'px'),
     builtIn: msg('workspace.indicators.builtIn', 'Built-in'),
     unavailableFallback: msg('workspace.data.unavailableFallback', '{symbol} is not available at {timeframe}. Showing {shown} instead.'),
@@ -1347,6 +1352,28 @@ export class ChartCell {
                     id: 'easter-bunny',
                     get: () => getEasterBunnyEnabled(),
                     set: (v: boolean) => setEasterBunnyEnabled(v),
+                },
+            ],
+        });
+        sections.push({
+            title: TEXT.quoteMarquee,
+            id: 'quote-marquee',
+            placement: 'canvas',
+            rows: [
+                {
+                    kind: 'toggle',
+                    label: TEXT.quoteMarqueeEnable,
+                    id: 'enabled',
+                    get: () => getQuoteMarqueeSettings().enabled,
+                    set: (v: boolean) => setQuoteMarqueeSettings({ enabled: v }),
+                },
+                {
+                    kind: 'text',
+                    label: TEXT.quoteMarqueeText,
+                    placeholder: TEXT.quoteMarqueePlaceholder,
+                    id: 'quote',
+                    get: () => getQuoteMarqueeSettings().quote,
+                    set: (v: string) => setQuoteMarqueeSettings({ quote: v }),
                 },
             ],
         });

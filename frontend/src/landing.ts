@@ -1,5 +1,8 @@
+import { mountMedusaLandingHero } from '@luxalgo/vela/widget';
 import { fetchApiHealth } from './lib/api-client';
 import { createFirebaseAuthAdapter, isFirebaseConfigured } from './lib/firebase';
+
+mountMedusaLandingHero(document);
 
 const statusEl = document.getElementById('status-pill');
 

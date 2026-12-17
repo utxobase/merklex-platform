@@ -183,7 +183,8 @@ export type HostSettingsRow =
     | { kind: 'toggle'; label: MessageLike; get: () => boolean; set: (v: boolean) => void; id?: string }
     | { kind: 'select'; label: MessageLike; options: readonly SettingsSelectOption[]; get: () => string; set: (v: string) => void; id?: string }
     | { kind: 'color'; label: MessageLike; get: () => string; set: (v: string) => void; id?: string }
-    | { kind: 'slider'; label: MessageLike; min: number; max: number; step: number; unit?: MessageLike; get: () => number; set: (v: number) => void; id?: string };
+    | { kind: 'slider'; label: MessageLike; min: number; max: number; step: number; unit?: MessageLike; get: () => number; set: (v: number) => void; id?: string }
+    | { kind: 'text'; label: MessageLike; placeholder?: MessageLike; get: () => string; set: (v: string) => void; id?: string };
 
 /** A host-contributed settings tab (see `RendererControl.setSettingsSections`). */
 export interface HostSettingsSection {
@@ -805,6 +806,25 @@ export class SettingsDialog {
                                 hr.unit ?? '%',
                             ),
                         );
+                    } else if (hr.kind === 'text') {
+                        const applyText = (v: string): void => {
+                            this.suppressRebuild = true;
+                            try {
+                                hr.set(v);
+                            } finally {
+                                this.suppressRebuild = false;
+                            }
+                        };
+                        const ctrl = buildFieldControl({
+                            kind: 'text',
+                            value: hr.get(),
+                            placeholder: hr.placeholder ? this.t(hr.placeholder) : undefined,
+                            fill: true,
+                            onChange: applyText,
+                        }).el;
+                        const inputEl = ctrl.querySelector<HTMLInputElement>('input');
+                        inputEl?.addEventListener('input', () => applyText(inputEl.value));
+                        body.append(this.rowWith(hr.label, [ctrl]));
                     } else body.append(this.selectRowLabeled(hr.label, hr.get(), normalizeSelectOptions(hr.options), (v) => hr.set(v)));
                 }
             }

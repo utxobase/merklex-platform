@@ -27,6 +27,7 @@ import { msg } from '../core/i18n/message';
 import { eventTimeText, sliceGraphemes, textOf } from '../core/i18n/text';
 import { Topbar, priceStyleLabel, priceStyleIcon } from '../widget/topbar';
 import { WorkspaceTabs } from '../widget/workspace-tabs';
+import { mountQuoteMarquee, type QuoteMarqueeHandle } from '../widget/quote-marquee';
 import { LoginPanel, type LoginAccount } from '../widget/login-panel';
 import { BarReplayBar } from '../widget/bar-replay';
 import { Bottombar, RANGE_PRESETS } from '../widget/bottombar';
@@ -72,6 +73,7 @@ import { DEFAULT_SIDEBAR_EVEN_COLOR, DEFAULT_SIDEBAR_ODD_COLOR, Sidebar, sidebar
 import { BLOOMBERG_SIDEBAR_COLORS, RETRO_SIDEBAR_COLORS, syncTerminalStyleRoot, terminalModeOfThemeId } from '../widget/terminal-modes';
 import { mountChristmasSnowIfRegistered } from '../widget/christmas-snow';
 import { mountEasterBunnyIfRegistered } from '../widget/easter-bunny';
+import { mountMedusaDrawIfRegistered } from '../widget/medusa-draw';
 import { subscribeEasterBunny } from '../ui/easterBunnyPrefs';
 import { shellDefaults } from '../widget/shell-defaults';
 import { MobileBar } from '../widget/mobile-bar';
@@ -85,7 +87,7 @@ import { priceStyleIds } from '../renderers/native/core/chartConfig';
 import { resolveIndicators, type IndicatorManifest, type ResolvedIndicator } from '../widget/indicators';
 import { DrawingToolbar } from '../renderers/native/drawings/DrawingToolbar';
 import { applyAttributionMarkTheme, createAttributionMark, createCustomMark, relabelAttributionMark } from '../renderers/native/chrome/AttributionMark';
-import { startMedusaLoadingPopup, type MedusaOverlayHandle } from '../renderers/native/chrome/MedusaStartupOverlay';
+import { startMedusaAlternatingOverlay, type MedusaOverlayHandle } from '../renderers/native/chrome/MedusaStartupOverlay';
 import { rendererDefaults } from '../core/renderer-defaults';
 import { buildToolbar, type DrawingTypeKey, type SerializedDrawing, type SnapMode, type ToolbarDefinition } from '../core/drawings';
 import { timeframeToMs } from '../data/timeframe';
@@ -610,6 +612,7 @@ export class VelaWorkspace {
     private loginPanel: LoginPanel | null = null;
     private authOff: (() => void) | null = null;
     private tabBar: WorkspaceTabs | null = null;
+    private quoteMarquee: QuoteMarqueeHandle | null = null;
     private tabSwitching = false;
     /** Built-in topbar items a plugin hid at runtime (`ctx.topbar`). */
     private readonly topbarHidden = new Set<string>();
@@ -638,6 +641,7 @@ export class VelaWorkspace {
     private christmasSnowOff: () => void = () => undefined;
     private easterBunnyOff: () => void = () => undefined;
     private easterBunnyPrefOff: () => void = () => undefined;
+    private medusaDrawOff: () => void = () => undefined;
     private normalTheme: NonNullable<VelaWorkspaceOptions['theme']> = 'dark';
     // ── mobile chrome (same components as the widget shell; CSS keys off data-layout
     // on the root, the drawers build lazily on first open and act on the ACTIVE cell) ──
@@ -1094,6 +1098,7 @@ export class VelaWorkspace {
         this.stripsEl = doc.createElement('div');
         this.stripsEl.className = 'vela-ws-strips';
         this.root.appendChild(this.stripsEl);
+        this.quoteMarquee = mountQuoteMarquee(this.stripsEl, doc, { variant: 'workspace' });
         this.barReplay = new BarReplayBar(
             this.root,
             {
@@ -1270,6 +1275,7 @@ export class VelaWorkspace {
         this.bottombar?.setTerminalMode(initMode);
         this.christmasSnowOff = mountChristmasSnowIfRegistered(this.root);
         this.easterBunnyOff = mountEasterBunnyIfRegistered(this.root);
+        this.medusaDrawOff = mountMedusaDrawIfRegistered(this.root);
         this.easterBunnyPrefOff = subscribeEasterBunny(() => {
             if (!this.destroyed) this.sidebar?.render();
         });
@@ -2310,6 +2316,8 @@ export class VelaWorkspace {
         if (this.destroyed) return;
         this.flushPendingState(); // the user's last edit, before anything is torn down
         this.destroyed = true;
+        this.quoteMarquee?.destroy();
+        this.quoteMarquee = null;
         this.barReplay.destroy();
         this.replay.destroy();
         if (this.persistKey !== null && typeof window !== 'undefined') {
@@ -2371,6 +2379,7 @@ export class VelaWorkspace {
         this.christmasSnowOff();
         this.easterBunnyOff();
         this.easterBunnyPrefOff();
+        this.medusaDrawOff();
         syncTerminalStyleRoot(this.root, 'normal');
         this.dock.destroy(); // contributed panels; the two built-ins are ours to drop
         this.sidebar?.destroy();
@@ -2684,10 +2693,12 @@ export class VelaWorkspace {
         if (mark.parentElement !== host) host.appendChild(mark);
     }
 
-    /** Replay the 6s Medusa cube-dissolve loading animation centered over the chart grid. */
+    /** Replay an alternating Medusa animation (cube dissolve, then drawing) centered over the chart grid. */
     private playMedusaEasterEgg(): void {
         this.medusaEasterEgg?.destroy();
-        this.medusaEasterEgg = startMedusaLoadingPopup(this.gridEl);
+        this.medusaEasterEgg = startMedusaAlternatingOverlay(this.gridEl, {
+            channel: 'medusa-corner',
+        });
     }
 
     /** Create the cells the current layout wants but don't exist yet (pool-first).

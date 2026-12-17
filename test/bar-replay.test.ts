@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { BarReplayBar } from '../src/widget/bar-replay';
+import { resetMedusaAnimationState } from '../src/renderers/native/chrome/MedusaStartupOverlay';
 import { WorkspaceReplay } from '../src/workspace/WorkspaceReplay';
 import { Vela } from '../src/index';
 import type { IChartRenderer, RendererCapabilities, IndicatorRenderHandle } from '../src/core/ports/IChartRenderer';
@@ -51,6 +52,7 @@ describe('BarReplayBar', () => {
 
     afterEach(() => {
         host?.remove();
+        resetMedusaAnimationState();
         vi.restoreAllMocks();
     });
 
@@ -258,6 +260,17 @@ describe('BarReplayBar', () => {
         expect(loadingEl.hidden).toBe(true);
         expect(host.dataset.velaReplayLoading).toBeUndefined();
         expect(loadingEl.querySelector('.vela-medusa-badge')).toBeNull();
+
+        // Second replay timeframe shift alternates cleanly to the smooth stroke-drawing Medusa reveal
+        for (const cb of handlers.get('load:start') ?? []) cb();
+        expect(loadingEl.hidden).toBe(false);
+        expect(loadingEl.querySelector('.vela-medusa-badge')).toBeNull();
+        expect(loadingEl.querySelector('.vela-medusa-draw-stage')).not.toBeNull();
+        expect(loadingEl.querySelectorAll('.vela-medusa-draw-maskpath')).toHaveLength(11);
+
+        for (const cb of handlers.get('replay:start') ?? []) cb();
+        expect(loadingEl.hidden).toBe(true);
+        expect(loadingEl.querySelector('.vela-medusa-draw-stage')).toBeNull();
 
         bar.destroy();
         replay.destroy();
