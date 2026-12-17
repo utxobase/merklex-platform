@@ -137,4 +137,29 @@ describe('the built-in mark is Merklex\'s', () => {
         expect(VELA_MARK_SVG).toContain('#ef1823');
         expect(VELA_LETTERS_SVG).toContain('>Merklex<');
     });
+
+    it('injects responsive attribution icon sizing for laptop, iPad tablet, and mobile viewports', () => {
+        let injectedCss = '';
+        const doc = {
+            getElementById: () => null,
+            createElement: () => {
+                const el = stubDocument().createElement('a') as unknown as Record<string, unknown>;
+                Object.defineProperty(el, 'textContent', {
+                    get: () => injectedCss,
+                    set: (v: string) => {
+                        injectedCss = v;
+                    },
+                });
+                return el;
+            },
+            head: { appendChild: () => undefined },
+        } as unknown as Document;
+
+        createAttributionMark(doc, '#151619');
+        expect(injectedCss).toContain('height: 28px;');
+        expect(injectedCss).toContain('@media (width <= 1024px)');
+        expect(injectedCss).toContain('height: 24px;');
+        expect(injectedCss).toContain('@media (width <= 640px)');
+        expect(injectedCss).toContain('height: 19px;');
+    });
 });

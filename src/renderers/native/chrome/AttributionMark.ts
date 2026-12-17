@@ -64,18 +64,31 @@ const CSS = css`@layer vela.chrome {
     opacity: 1;
     transform: translateX(0);
 }
-/* Mobile: a hair smaller so the mark doesn't dominate a phone-width plot. Keyed on the
-   renderer's own container attribute (data-vela-layout) AND the shell root's
-   (data-layout): the workspace's single grid-wide mark lives OUTSIDE any renderer
-   container, so only the shell attribute reaches it. */
+/* Tablet / iPad: slightly tighter so the mark fits medium viewports cleanly. */
+@media (width <= 1024px) {
+    .vela-attribution .vela-attr-symbol svg { height: 24px; }
+    .vela-attribution .vela-attr-wordmark svg { height: 21px; }
+    .vela-attribution:hover .vela-attr-wordmark { max-width: 200px; }
+}
+/* Mobile: compact proportions keyed on both narrow viewports and container layout mode
+   (the workspace grid-wide mark lives outside individual renderers on the shell root). */
+@media (width <= 640px) {
+    .vela-attribution { gap: 3px; }
+    .vela-attribution .vela-attr-symbol svg { height: 19px; }
+    .vela-attribution .vela-attr-wordmark { transform: translateX(-6px); }
+    .vela-attribution .vela-attr-wordmark svg { height: 18px; }
+    .vela-attribution:hover .vela-attr-wordmark { max-width: 160px; transform: translateX(0); }
+}
+[data-vela-layout='mobile'] .vela-attribution,
+[data-layout='mobile'] .vela-attribution { gap: 3px; }
 [data-vela-layout='mobile'] .vela-attribution .vela-attr-symbol svg,
-[data-layout='mobile'] .vela-attribution .vela-attr-symbol svg { height: 20px; }
+[data-layout='mobile'] .vela-attribution .vela-attr-symbol svg { height: 19px; }
 [data-vela-layout='mobile'] .vela-attribution .vela-attr-wordmark,
 [data-layout='mobile'] .vela-attribution .vela-attr-wordmark { transform: translateX(-6px); }
 [data-vela-layout='mobile'] .vela-attribution .vela-attr-wordmark svg,
-[data-layout='mobile'] .vela-attribution .vela-attr-wordmark svg { height: 20px; }
+[data-layout='mobile'] .vela-attribution .vela-attr-wordmark svg { height: 18px; }
 [data-vela-layout='mobile'] .vela-attribution:hover .vela-attr-wordmark,
-[data-layout='mobile'] .vela-attribution:hover .vela-attr-wordmark { transform: translateX(0); }
+[data-layout='mobile'] .vela-attribution:hover .vela-attr-wordmark { max-width: 160px; transform: translateX(0); }
 
 }`;
 

@@ -148,8 +148,8 @@ describe('MedusaStartupOverlay & loading animation', () => {
 
         const badge = root?.children.find((c) => c.className === 'vela-medusa-badge');
         expect(badge).toBeDefined();
-        expect(badge?.style.width).toBe('196px');
-        expect(badge?.style.height).toBe('196px');
+        expect(badge?.style.width).toBe('clamp(96px, min(17.5vw, 27vh), 196px)');
+        expect(badge?.style.height).toBe('clamp(96px, min(17.5vw, 27vh), 196px)');
         expect(badge?.style.background).toBe('transparent');
         expect(badge?.style.border).toBe('none');
 
@@ -175,8 +175,8 @@ describe('MedusaStartupOverlay & loading animation', () => {
 
         const dispose = mountMedusaLoadingContent(loadingHost);
         const badge = (loadingHost as unknown as FakeNode).children.find((c) => c.className === 'vela-medusa-badge');
-        expect(badge?.style.width).toBe('172px');
-        expect(badge?.style.height).toBe('172px');
+        expect(badge?.style.width).toBe('clamp(88px, min(15.5vw, 23vh), 172px)');
+        expect(badge?.style.height).toBe('clamp(88px, min(15.5vw, 23vh), 172px)');
         expect(badge?.style.background).toBe('transparent');
         expect(badge?.style.border).toBe('none');
 
@@ -201,7 +201,7 @@ describe('MedusaStartupOverlay & loading animation', () => {
         expect(popup?.style.zIndex).toBe('20');
 
         const badge = popup?.children.find((c) => c.className === 'vela-medusa-badge');
-        expect(badge?.style.width).toBe('172px');
+        expect(badge?.style.width).toBe('clamp(88px, min(15.5vw, 23vh), 172px)');
         expect(badge?.style.background).toBe('transparent');
         expect(badge?.children.filter((c) => c.className === 'vela-medusa-cube')).toHaveLength(36);
         expect(animations).toHaveLength(37); // 36 cubes + 1 popup envelope

@@ -471,6 +471,8 @@ const CSS = css`@layer vela.chrome {
     align-items: center;
     justify-content: center;
     gap: 10px;
+    padding: 16px;
+    text-align: center;
     background: ${t.bg};
     color: ${t.fg.bright};
     font-size: 13px;

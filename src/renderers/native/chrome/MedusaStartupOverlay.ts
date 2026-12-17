@@ -12,6 +12,9 @@ const STARTUP_DURATION_MS = 2600;
 const EASTER_EGG_DURATION_MS = 6000;
 const REDUCED_DURATION_MS = 280;
 
+const STARTUP_BADGE_SIZE = 'clamp(96px, min(17.5vw, 27vh), 196px)';
+const LOADING_BADGE_SIZE = 'clamp(88px, min(15.5vw, 23vh), 172px)';
+
 function animateIfSupported(
     animations: Animation[],
     target: Element | null,
@@ -22,21 +25,21 @@ function animateIfSupported(
     animations.push((target as HTMLElement).animate(keyframes, options));
 }
 
-// Deterministic per-cube scatter vector so neighboring tiles dissolve in varied directions
-// while still forming a cohesive diagonal wave across `(row + col)`.
-function cubeVector(row: number, col: number): { dx: number; dy: number; rot: number; jitter: number } {
+// Deterministic per-cube scatter vector in percentage of each tile so cube dissolve scales
+// proportionally across mobile, iPad, and laptop displays without clipping small screens.
+function cubeVector(row: number, col: number): { dxPct: number; dyPct: number; rot: number; jitter: number } {
     const idx = row * GRID_SIZE + col;
     const cx = col - (GRID_SIZE - 1) / 2;
     const cy = row - (GRID_SIZE - 1) / 2;
     const hash = ((idx * 37 + 13) % 11) - 5;
-    const dx = Math.round(cx * 7.5 + hash * 1.6);
-    const dy = Math.round(cy * 7.5 - 6 + (((idx * 29) % 7) - 3) * 1.4);
+    const dxPct = Math.round(cx * 24 + hash * 5);
+    const dyPct = Math.round(cy * 24 - 18 + (((idx * 29) % 7) - 3) * 4);
     const rot = ((idx % 2 === 0 ? 1 : -1) * (10 + ((idx * 7) % 14)));
     const jitter = ((idx * 17) % 5) * 18;
-    return { dx, dy, rot, jitter };
+    return { dxPct, dyPct, rot, jitter };
 }
 
-function buildMedusaCubeGrid(doc: Document, size: number): {
+function buildMedusaCubeGrid(doc: Document, sizeExpr: string): {
     badge: HTMLDivElement;
     cubes: Array<{ el: HTMLDivElement; row: number; col: number }>;
 } {
@@ -44,8 +47,8 @@ function buildMedusaCubeGrid(doc: Document, size: number): {
     badge.className = 'vela-medusa-badge';
     Object.assign(badge.style, {
         position: 'relative',
-        width: `${size}px`,
-        height: `${size}px`,
+        width: sizeExpr,
+        height: sizeExpr,
         background: 'transparent',
         border: 'none',
         boxShadow: 'none',
@@ -55,6 +58,7 @@ function buildMedusaCubeGrid(doc: Document, size: number): {
         gap: '0px',
         pointerEvents: 'none',
         overflow: 'visible',
+        flexShrink: '0',
         filter: 'drop-shadow(0 8px 22px rgba(0, 0, 0, 0.62))', // palette-exempt: borderless silhouette separation
     });
 
@@ -107,7 +111,7 @@ export function startMedusaStartupOverlay(host: HTMLElement): MedusaOverlayHandl
         zIndex: '6',
     });
 
-    const { badge, cubes } = buildMedusaCubeGrid(doc, 196);
+    const { badge, cubes } = buildMedusaCubeGrid(doc, STARTUP_BADGE_SIZE);
     root.appendChild(badge);
     host.appendChild(root);
 
@@ -130,7 +134,7 @@ export function startMedusaStartupOverlay(host: HTMLElement): MedusaOverlayHandl
         const cubeDuration = Math.max(1200, dissolveSpanMs);
 
         for (const { el, row, col } of cubes) {
-            const { dx, dy, rot, jitter } = cubeVector(row, col);
+            const { dxPct, dyPct, rot, jitter } = cubeVector(row, col);
             const delay = (row + col) * waveStepMs + Math.round(jitter * 0.45);
             animateIfSupported(
                 animations,
@@ -138,22 +142,22 @@ export function startMedusaStartupOverlay(host: HTMLElement): MedusaOverlayHandl
                 [
                     {
                         opacity: 0,
-                        transform: `translate(${dx}px, ${dy + 12}px) scale(0.18) rotate(${rot}deg)`,
+                        transform: `translate(${dxPct}%, ${dyPct + 36}%) scale(0.18) rotate(${rot}deg)`,
                         offset: 0,
                     },
                     {
                         opacity: 1,
-                        transform: 'translate(0px, 0px) scale(1) rotate(0deg)',
+                        transform: 'translate(0%, 0%) scale(1) rotate(0deg)',
                         offset: 0.24,
                     },
                     {
                         opacity: 1,
-                        transform: 'translate(0px, 0px) scale(1) rotate(0deg)',
+                        transform: 'translate(0%, 0%) scale(1) rotate(0deg)',
                         offset: 0.68,
                     },
                     {
                         opacity: 0,
-                        transform: `translate(${Math.round(-dx * 0.9)}px, ${dy - 14}px) scale(0.12) rotate(${-rot}deg)`,
+                        transform: `translate(${Math.round(-dxPct * 0.9)}%, ${dyPct - 42}%) scale(0.12) rotate(${-rot}deg)`,
                         offset: 1,
                     },
                 ],
@@ -204,7 +208,7 @@ export function startMedusaStartupOverlay(host: HTMLElement): MedusaOverlayHandl
 export function mountMedusaLoadingContent(container: HTMLElement): () => void {
     const doc = container.ownerDocument;
     const reduced = doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
-    const { badge, cubes } = buildMedusaCubeGrid(doc, 172);
+    const { badge, cubes } = buildMedusaCubeGrid(doc, LOADING_BADGE_SIZE);
     const animations: Animation[] = [];
 
     if (reduced) {
@@ -216,7 +220,7 @@ export function mountMedusaLoadingContent(container: HTMLElement): () => void {
         );
     } else {
         for (const { el, row, col } of cubes) {
-            const { dx, dy, rot, jitter } = cubeVector(row, col);
+            const { dxPct, dyPct, rot, jitter } = cubeVector(row, col);
             const delay = -((row + col) * 95 + jitter);
             animateIfSupported(
                 animations,
@@ -224,27 +228,27 @@ export function mountMedusaLoadingContent(container: HTMLElement): () => void {
                 [
                     {
                         opacity: 1,
-                        transform: 'translate(0px, 0px) scale(1) rotate(0deg)',
+                        transform: 'translate(0%, 0%) scale(1) rotate(0deg)',
                         offset: 0,
                     },
                     {
                         opacity: 1,
-                        transform: 'translate(0px, 0px) scale(1) rotate(0deg)',
+                        transform: 'translate(0%, 0%) scale(1) rotate(0deg)',
                         offset: 0.42,
                     },
                     {
                         opacity: 0.06,
-                        transform: `translate(${Math.round(dx * 0.72)}px, ${Math.round(dy * 0.72)}px) scale(0.22) rotate(${rot}deg)`,
+                        transform: `translate(${Math.round(dxPct * 0.72)}%, ${Math.round(dyPct * 0.72)}%) scale(0.22) rotate(${rot}deg)`,
                         offset: 0.66,
                     },
                     {
                         opacity: 1,
-                        transform: 'translate(0px, 0px) scale(1) rotate(0deg)',
+                        transform: 'translate(0%, 0%) scale(1) rotate(0deg)',
                         offset: 0.90,
                     },
                     {
                         opacity: 1,
-                        transform: 'translate(0px, 0px) scale(1) rotate(0deg)',
+                        transform: 'translate(0%, 0%) scale(1) rotate(0deg)',
                         offset: 1,
                     },
                 ],
