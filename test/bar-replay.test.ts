@@ -272,6 +272,17 @@ describe('BarReplayBar', () => {
         expect(loadingEl.hidden).toBe(true);
         expect(loadingEl.querySelector('.vela-medusa-draw-stage')).toBeNull();
 
+        // Third replay timeframe shift alternates to the contour outline + wavy fill loader
+        for (const cb of handlers.get('load:start') ?? []) cb();
+        expect(loadingEl.hidden).toBe(false);
+        expect(loadingEl.querySelector('.vela-medusa-outline-stage')).not.toBeNull();
+        expect(loadingEl.querySelector('.vela-medusa-badge')).toBeNull();
+        expect(loadingEl.querySelector('.vela-medusa-draw-stage')).toBeNull();
+
+        for (const cb of handlers.get('replay:start') ?? []) cb();
+        expect(loadingEl.hidden).toBe(true);
+        expect(loadingEl.querySelector('.vela-medusa-outline-stage')).toBeNull();
+
         bar.destroy();
         replay.destroy();
     });

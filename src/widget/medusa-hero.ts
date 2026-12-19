@@ -10,6 +10,7 @@ import {
 } from './medusa-lottie';
 import { mountQuoteMarquee, type QuoteMarqueeHandle } from './quote-marquee';
 import { MEDUSA_STRIKE_DATA, type MedusaSnakePart, type MedusaTexturePart } from './medusa-strike-data';
+import { buildBaseFaceRgba, buildHeadTongueRgba, buildNeckRgba } from './medusa-textures';
 
 export interface MedusaHeroOptions {
     /** Custom navigation handler (defaults to `window.location.assign(href)`). */
@@ -300,6 +301,8 @@ export function mountMedusaLandingHero(doc: Document, opts?: MedusaHeroOptions):
 
     let uV: WebGLUniformLocation | null = null;
     let uC: WebGLUniformLocation | null = null;
+    let uR: WebGLUniformLocation | null = null;
+    let uP: WebGLUniformLocation | null = null;
     let aP = -1;
     let aU = -1;
     let glProgram: WebGLProgram | null = null;
@@ -321,7 +324,7 @@ export function mountMedusaLandingHero(doc: Document, opts?: MedusaHeroOptions):
         );
         const fs = compileShader(
             gl.FRAGMENT_SHADER,
-            'precision mediump float;uniform sampler2D s;uniform vec3 c;varying vec2 t;void main(){float a=texture2D(s,t).r;gl_FragColor=vec4(c*a,a);}',
+            'precision mediump float;uniform sampler2D s;uniform vec3 c,r;uniform float p;varying vec2 t;void main(){vec4 d=texture2D(s,t);float a=d.a;if(p>0.5){gl_FragColor=vec4(c*a,a);return;}vec3 sh=vec3(0.055,0.068,0.105);vec3 b=mix(sh,c,d.r);vec3 col=mix(b,r,d.g);gl_FragColor=vec4(col*a,a);}',
         );
         if (pr && vs && fs) {
             gl.attachShader(pr, vs);
@@ -334,6 +337,8 @@ export function mountMedusaLandingHero(doc: Document, opts?: MedusaHeroOptions):
             aU = gl.getAttribLocation(pr, 'u');
             uV = gl.getUniformLocation(pr, 'v');
             uC = gl.getUniformLocation(pr, 'c');
+            uR = gl.getUniformLocation(pr, 'r');
+            uP = gl.getUniformLocation(pr, 'p');
             gl.enableVertexAttribArray(aP);
             gl.enableVertexAttribArray(aU);
             gl.enable(gl.BLEND);
@@ -380,7 +385,10 @@ export function mountMedusaLandingHero(doc: Document, opts?: MedusaHeroOptions):
         };
     });
 
-    function loadTex(part: LoadedPart): Promise<void> {
+    function loadTex(
+        part: LoadedPart,
+        transform: (srcRgba: Uint8Array | Uint8ClampedArray, w: number, h: number) => Uint8Array,
+    ): Promise<void> {
         if (!gl || typeof Image === 'undefined') return Promise.resolve();
         return new Promise((resolve) => {
             const img = new Image();
@@ -396,7 +404,26 @@ export function mountMedusaLandingHero(doc: Document, opts?: MedusaHeroOptions):
                 }
                 allocatedTextures.push(texObj);
                 gl.bindTexture(gl.TEXTURE_2D, texObj);
-                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img);
+                const w = img.naturalWidth || img.width;
+                const h = img.naturalHeight || img.height;
+                let uploadedRgba = false;
+                if (w > 0 && h > 0) {
+                    const tmp = doc.createElement('canvas');
+                    tmp.width = w;
+                    tmp.height = h;
+                    const tctx = tmp.getContext('2d');
+                    if (tctx) {
+                        tctx.drawImage(img, 0, 0, w, h);
+                        const srcData = tctx.getImageData(0, 0, w, h).data;
+                        const processed = transform(srcData, w, h);
+                        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
+                        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, processed);
+                        uploadedRgba = true;
+                    }
+                }
+                if (!uploadedRgba) {
+                    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img);
+                }
                 for (const [k, v] of [
                     [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
                     [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
@@ -430,6 +457,7 @@ export function mountMedusaLandingHero(doc: Document, opts?: MedusaHeroOptions):
     let ink: [number, number, number] = [0.875, 0.89, 0.91];
     let paper: [number, number, number] = [0.027, 0.031, 0.043];
     let mark = '#ef1823';
+    let tongueRgb: [number, number, number] = [0.95, 0.09, 0.14];
     let marks: MarkRing[] = [];
     let mouse: Pt2 | null = null;
     let zTop = 10;
@@ -451,6 +479,7 @@ export function mountMedusaLandingHero(doc: Document, opts?: MedusaHeroOptions):
             paper = parseHexRgb(c.getPropertyValue('--bg'), [0.027, 0.031, 0.043]);
             const rawMark = c.getPropertyValue('--mark').trim();
             if (rawMark) mark = rawMark;
+            tongueRgb = parseHexRgb(mark, [0.95, 0.09, 0.14]);
         } catch {
             /* keep defaults in partial environments */
         }
@@ -561,7 +590,7 @@ export function mountMedusaLandingHero(doc: Document, opts?: MedusaHeroOptions):
         return [h.p[0] + dx * c - dy * sn, h.p[1] + dx * sn + dy * c];
     }
 
-    function drawSnakeMesh(s: LiveSnake): void {
+    function drawSnakeMesh(s: LiveSnake, ghost = false): void {
         const h = headXf(s);
         const N = s.neck;
         const v: number[] = [];
@@ -605,8 +634,9 @@ export function mountMedusaLandingHero(doc: Document, opts?: MedusaHeroOptions):
         const e = corner(H.x + H.w, H.y + H.h, 1, 1);
         const hv = [...a, ...b, ...d, ...d, ...b, ...e];
 
-        const gap = clamp((Math.hypot(s.ox, s.oy) - 22) / 14, 0, 4);
-        if (gap > 0 && gl && uC) {
+        const gap = ghost ? 0 : clamp((Math.hypot(s.ox, s.oy) - 22) / 14, 0, 4);
+        if (gap > 0 && gl && uC && uP) {
+            gl.uniform1f(uP, 1);
             gl.uniform3fv(uC, paper);
             const neckTipSlice = v.slice(48 * 10);
             for (let i = 0; i < 10; i += 1) {
@@ -618,6 +648,7 @@ export function mountMedusaLandingHero(doc: Document, opts?: MedusaHeroOptions):
                 drawMesh(N.t, offset(neckTipSlice));
                 drawMesh(H.t, offset(hv));
             }
+            gl.uniform1f(uP, 0);
             gl.uniform3fv(uC, ink);
         }
 
@@ -826,6 +857,7 @@ export function mountMedusaLandingHero(doc: Document, opts?: MedusaHeroOptions):
             gl.viewport(0, 0, cv.width, cv.height);
             gl.clearColor(0, 0, 0, 0);
             gl.clear(gl.COLOR_BUFFER_BIT);
+            if (uR) gl.uniform3fv(uR, tongueRgb);
             const sx = (2 * view.s) / cw;
             const sy = (-2 * view.s) / ch;
             const tx = (2 * view.x) / cw - 1;
@@ -838,27 +870,30 @@ export function mountMedusaLandingHero(doc: Document, opts?: MedusaHeroOptions):
                 const dropFrame = bootT < 0.16 && Math.sin(bootElapsed * 75) > 0.72;
 
                 // Chromatic cyan & dragon-red hologram tear passes behind Medusa while compiling
+                if (uP) gl.uniform1f(uP, 1);
                 gl.uniform4f(uV, sx, sy, tx - splitNdc, ty + (decay * 2.5 * Math.cos(bootElapsed * 38)) / ch);
                 gl.uniform3f(uC, 0.13 * (0.45 + 0.5 * decay), 0.88 * (0.45 + 0.5 * decay), 0.98 * (0.45 + 0.5 * decay));
                 drawBaseMesh();
-                sortedSnakes.forEach(drawSnakeMesh);
+                sortedSnakes.forEach((s) => drawSnakeMesh(s, true));
 
                 gl.uniform4f(uV, sx, sy, tx + splitNdc, ty - (decay * 2.5 * Math.sin(bootElapsed * 41)) / ch);
                 gl.uniform3f(uC, 0.94 * (0.45 + 0.5 * decay), 0.09, 0.14);
                 drawBaseMesh();
-                sortedSnakes.forEach(drawSnakeMesh);
+                sortedSnakes.forEach((s) => drawSnakeMesh(s, true));
 
                 if (!dropFrame) {
+                    if (uP) gl.uniform1f(uP, 0);
                     gl.uniform4f(uV, sx, sy, tx, ty);
                     gl.uniform3fv(uC, ink);
                     drawBaseMesh();
-                    sortedSnakes.forEach(drawSnakeMesh);
+                    sortedSnakes.forEach((s) => drawSnakeMesh(s));
                 }
             } else {
+                if (uP) gl.uniform1f(uP, 0);
                 gl.uniform4f(uV, sx, sy, tx, ty);
                 gl.uniform3fv(uC, ink);
                 drawBaseMesh();
-                sortedSnakes.forEach(drawSnakeMesh);
+                sortedSnakes.forEach((s) => drawSnakeMesh(s));
             }
         }
 
@@ -1161,7 +1196,24 @@ export function mountMedusaLandingHero(doc: Document, opts?: MedusaHeroOptions):
     };
 
     if (gl) {
-        void Promise.all([loadTex(basePart), ...snakes.flatMap((s) => [loadTex(s.neck), loadTex(s.head)])]).then(() => {
+        void Promise.all([
+            loadTex(basePart, buildBaseFaceRgba),
+            ...snakes.flatMap((s) => [
+                loadTex(s.neck, buildNeckRgba),
+                loadTex(s.head, (srcRgba, w, h) =>
+                    buildHeadTongueRgba(srcRgba, w, h, {
+                        name: s.name,
+                        faceRad: s.faceRad,
+                        jx: s.J[0],
+                        jy: s.J[1],
+                        x: s.head.x,
+                        y: s.head.y,
+                        w: s.head.w,
+                        h: s.head.h,
+                    }),
+                ),
+            ]),
+        ]).then(() => {
             if (destroyed) return;
             texturesReady = true;
             renderFrame();

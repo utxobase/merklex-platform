@@ -1276,7 +1276,11 @@ export class BarReplayBar {
         if (loading && !this.destroyed) {
             this.host.dataset.velaReplayLoading = '1';
             if (!this.loadingDispose) {
-                this.loadingDispose = mountMedusaLoadingContent(this.loadingLogoEl, { channel: 'replay-loading' });
+                this.loadingDispose = mountMedusaLoadingContent(this.loadingLogoEl, {
+                    channel: 'replay-loading',
+                    showLabel: false,
+                    i18n: this.deps.i18n,
+                });
             }
             this.loadingEl.hidden = false;
             return;

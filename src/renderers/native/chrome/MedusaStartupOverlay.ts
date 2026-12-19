@@ -1,24 +1,56 @@
-// Borderless Medusa cube-dissolve loading & startup overlay: slices the transparent Medusa PNG
-// into a seamless 6x6 mosaic of square cubes with no background box or border, animating an
-// organic cube assembly/dissolve wave across the tiles without overlapping layers.
+// Borderless Medusa loading & startup overlays with 3 alternating animation modes:
+// 1. `'cube'`: 6x6 transparent Medusa mosaic cube dissolve wave
+// 2. `'draw'`: sequential anatomical brush-stroke reveal over the raster logo
+// 3. `'outline'`: line-by-line top-to-bottom 23-contour outline trace -> gentle wavy fill + percentage loader
+import { msg } from '../../../core/i18n/message';
+import { textOf } from '../../../core/i18n/text';
+import type { MessageLike, Translator } from '../../../core/i18n/types';
 import { MEDUSA_LOGO_DATA_URI } from './medusaLogoData';
+import { MEDUSA_OUTLINE_DATA } from './medusaOutlineData';
+
+const TEXT = {
+    loading: msg('chart.medusa.loading', 'Loading'),
+    outlineAlt: msg('chart.medusa.outlineAlt', 'Medusa logo being drawn line by line while loading'),
+} as const;
 
 export interface MedusaOverlayHandle {
     destroy(): void;
+    relocalize?(i18n?: Translator | null): void;
 }
 
-export type MedusaAnimationKind = 'cube' | 'draw';
+export type MedusaAnimationKind = 'cube' | 'draw' | 'outline';
+
+const ANIMATION_SEQUENCE: readonly MedusaAnimationKind[] = ['cube', 'draw', 'outline'];
+const KNOWN_CHANNELS = [
+    'chart-frame',
+    'replay-loading',
+    'medusa-toolbar',
+    'medusa-corner',
+    'news-loading',
+    'events-loading',
+    'research-loading',
+] as const;
 
 const STORAGE_PREFIX = 'vela-medusa-alt-v1:';
 const objectChannels = new WeakMap<object, MedusaAnimationKind>();
 const stringChannels = new Map<string, MedusaAnimationKind>();
 const lastFlipAt = new Map<string, number>();
 
+function isMedusaAnimationKind(value: unknown): value is MedusaAnimationKind {
+    return value === 'cube' || value === 'draw' || value === 'outline';
+}
+
+function nextInCycle(prev: MedusaAnimationKind | undefined): MedusaAnimationKind {
+    if (!prev) return ANIMATION_SEQUENCE[0]!;
+    const idx = ANIMATION_SEQUENCE.indexOf(prev);
+    return ANIMATION_SEQUENCE[(idx + 1) % ANIMATION_SEQUENCE.length]!;
+}
+
 function readPersistedKind(channel: string): MedusaAnimationKind | undefined {
     try {
         if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') {
             const raw = localStorage.getItem(`${STORAGE_PREFIX}${channel}`);
-            if (raw === 'cube' || raw === 'draw') return raw;
+            if (isMedusaAnimationKind(raw)) return raw;
             return undefined;
         }
     } catch {
@@ -51,7 +83,7 @@ export function resetMedusaAnimationState(): void {
     lastFlipAt.clear();
     try {
         if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') {
-            for (const ch of ['chart-frame', 'replay-loading', 'medusa-toolbar', 'medusa-corner']) {
+            for (const ch of KNOWN_CHANNELS) {
                 localStorage.removeItem?.(`${STORAGE_PREFIX}${ch}`);
             }
         }
@@ -61,8 +93,9 @@ export function resetMedusaAnimationState(): void {
 }
 
 /**
- * Return the next animation style (`'cube'` then `'draw'`, strictly alternating one by one)
- * for a given host/controller channel. String channels persist across page reloads via `localStorage`.
+ * Return the next animation style (`'cube' -> 'draw' -> 'outline' -> 'cube'`, strictly
+ * alternating one by one) for a given host/controller channel. String channels persist
+ * across page reloads via `localStorage`.
  */
 export function nextMedusaAnimationKind(
     channel: object | string,
@@ -76,13 +109,13 @@ export function nextMedusaAnimationKind(
                 return prev;
             }
         }
-        const next: MedusaAnimationKind = prev === 'cube' ? 'draw' : 'cube';
+        const next = nextInCycle(prev);
         writePersistedKind(channel, next);
         lastFlipAt.set(channel, Date.now());
         return next;
     }
     const prev = objectChannels.get(channel);
-    const next: MedusaAnimationKind = prev === 'cube' ? 'draw' : 'cube';
+    const next = nextInCycle(prev);
     objectChannels.set(channel, next);
     return next;
 }
@@ -90,6 +123,7 @@ export function nextMedusaAnimationKind(
 const GRID_SIZE = 6;
 const STARTUP_DURATION_MS = 2600;
 const EASTER_EGG_DURATION_MS = 6000;
+const OUTLINE_DURATION_MS = 6800;
 const DRAW_DURATION_MS = 7600;
 const LOOP_DRAW_DURATION_MS = 5600;
 const REDUCED_DURATION_MS = 280;
@@ -97,6 +131,10 @@ const REDUCED_DURATION_MS = 280;
 const STARTUP_BADGE_SIZE = 'clamp(96px, min(17.5vw, 27vh), 196px)';
 const LOADING_BADGE_SIZE = 'clamp(88px, min(15.5vw, 23vh), 172px)';
 const DRAW_BADGE_SIZE = 'clamp(108px, min(21vw, 31vh), 220px)';
+
+function tWith(translator: Translator | null | undefined, msgLike: MessageLike): string {
+    return textOf(translator ?? null, msgLike);
+}
 
 function animateIfSupported(
     animations: Animation[],
@@ -174,11 +212,12 @@ function buildMedusaCubeGrid(doc: Document, sizeExpr: string): {
 
 /**
  * Play the large transparent Medusa startup animation when a chart mounts, alternating
- * cleanly between the cube-dissolve mosaic and the sequential drawing reveal.
+ * cleanly across cube dissolve (`'cube'`), progressive stroke drawing (`'draw'`),
+ * and contour outline + wave fill (`'outline'`).
  */
 export function startMedusaStartupOverlay(
     host: HTMLElement,
-    opts?: { channel?: object | string; kind?: MedusaAnimationKind; coalesceWindowMs?: number },
+    opts?: { channel?: object | string; kind?: MedusaAnimationKind; coalesceWindowMs?: number; i18n?: Translator | null },
 ): MedusaOverlayHandle {
     const kind =
         opts?.kind ??
@@ -187,6 +226,9 @@ export function startMedusaStartupOverlay(
             : 'cube');
     if (kind === 'draw') {
         return startMedusaDrawOverlay(host, { durationMs: 4200 });
+    }
+    if (kind === 'outline') {
+        return startMedusaOutlineOverlay(host, { durationMs: OUTLINE_DURATION_MS, size: STARTUP_BADGE_SIZE, i18n: opts?.i18n });
     }
     const doc = host.ownerDocument;
     const reduced = doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
@@ -295,10 +337,10 @@ export function startMedusaStartupOverlay(
     };
 }
 
-function mountMedusaCubeLoopContent(container: HTMLElement): () => void {
+function mountMedusaCubeLoopContent(container: HTMLElement, sizeExpr = LOADING_BADGE_SIZE): () => void {
     const doc = container.ownerDocument;
     const reduced = doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
-    const { badge, cubes } = buildMedusaCubeGrid(doc, LOADING_BADGE_SIZE);
+    const { badge, cubes } = buildMedusaCubeGrid(doc, sizeExpr);
     const animations: Animation[] = [];
 
     if (reduced) {
@@ -365,7 +407,7 @@ function mountMedusaCubeLoopContent(container: HTMLElement): () => void {
     };
 }
 
-function mountMedusaDrawLoopContent(container: HTMLElement): () => void {
+function mountMedusaDrawLoopContent(container: HTMLElement, sizeExpr = LOADING_BADGE_SIZE): () => void {
     const doc = container.ownerDocument;
     const reduced = doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
     const seq = nextDrawMaskSeq++;
@@ -376,8 +418,8 @@ function mountMedusaDrawLoopContent(container: HTMLElement): () => void {
     stage.className = 'vela-medusa-draw-stage';
     Object.assign(stage.style, {
         position: 'relative',
-        width: LOADING_BADGE_SIZE,
-        height: LOADING_BADGE_SIZE,
+        width: sizeExpr,
+        height: sizeExpr,
         background: 'transparent',
         border: 'none',
         boxShadow: 'none',
@@ -477,20 +519,485 @@ function mountMedusaDrawLoopContent(container: HTMLElement): () => void {
     };
 }
 
+interface OutlineThemeInk {
+    readonly inkRgb: readonly [number, number, number];
+    readonly lineStroke: string;
+    readonly muted: string;
+}
+
+function resolveOutlineInk(host: HTMLElement): OutlineThemeInk {
+    const doc = host.ownerDocument;
+    const win = doc.defaultView;
+    const themeAttr = host.closest?.('[data-theme]')?.getAttribute('data-theme');
+    let lightSurface = themeAttr === 'light';
+    if (!lightSurface && win?.getComputedStyle) {
+        try {
+            let cur: HTMLElement | null = host;
+            while (cur) {
+                const bg = win.getComputedStyle(cur).backgroundColor;
+                const m = bg?.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/);
+                if (m) {
+                    const alpha = m[4] !== undefined ? Number(m[4]) : 1;
+                    if (alpha > 0.25) {
+                        const lum = (0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3])) / 255;
+                        lightSurface = lum > 0.62;
+                        break;
+                    }
+                }
+                cur = cur.parentElement;
+            }
+        } catch {
+            /* keep default dark ink when host is detached */
+        }
+    }
+    if (lightSurface) {
+        return {
+            inkRgb: [28, 34, 44],
+            lineStroke: '#3c4654', // palette-exempt: light-surface contrast ink
+            muted: '#5c6675', // palette-exempt: light-surface muted pct
+        };
+    }
+    return {
+        inkRgb: [238, 241, 244],
+        lineStroke: '#cfd5dc', // palette-exempt: Medusa outline stroke ink
+        muted: '#8a929d', // palette-exempt: Medusa outline pct ink
+    };
+}
+
+function clamp01(x: number): number {
+    return x < 0 ? 0 : x > 1 ? 1 : x;
+}
+
+function smoothstepRange(a: number, b: number, x: number): number {
+    const q = clamp01((x - a) / Math.max(1e-5, b - a));
+    return q * q * (3 - 2 * q);
+}
+
+interface CompiledOutlinePath {
+    readonly path2d: Path2D | null;
+    readonly pts: ReadonlyArray<readonly [number, number]>;
+    readonly length: number;
+}
+
+let cachedOutlinePaths: readonly CompiledOutlinePath[] | null = null;
+function getOutlinePaths(): readonly CompiledOutlinePath[] {
+    if (cachedOutlinePaths) return cachedOutlinePaths;
+    const hasPath2D = typeof Path2D !== 'undefined';
+    cachedOutlinePaths = MEDUSA_OUTLINE_DATA.contours.map((contour) => {
+        let p2d: Path2D | null = null;
+        if (hasPath2D) {
+            p2d = new Path2D();
+            contour.forEach((pt, idx) => {
+                if (idx === 0) p2d!.moveTo(pt[0], pt[1]);
+                else p2d!.lineTo(pt[0], pt[1]);
+            });
+            p2d.closePath();
+        }
+        let len = 0;
+        for (let i = 0; i < contour.length; i += 1) {
+            const a = contour[i]!;
+            const b = contour[(i + 1) % contour.length]!;
+            len += Math.hypot(b[0] - a[0], b[1] - a[1]);
+        }
+        return { path2d: p2d, pts: contour, length: len };
+    });
+    return cachedOutlinePaths;
+}
+
+interface OutlineStageOptions {
+    sizeExpr: string;
+    durationMs: number;
+    loop: boolean;
+    showLabel: boolean;
+    i18n?: Translator | null;
+    onDone?: () => void;
+}
+
+const OUTLINE_DRAW_END_S = 3.8;
+const OUTLINE_FILL_START_S = 3.9;
+const OUTLINE_FILL_END_S = 4.9;
+const OUTLINE_FADE_START_S = 6.0; // >= 1.1s wait after fill finishes at 4.9s
+const OUTLINE_FADE_END_S = 6.8;
+const OUTLINE_LOOP_CYCLE_S = 7.0;
+
+function buildTintedLogoCanvas(
+    doc: Document,
+    img: CanvasImageSource,
+    srcSize: number,
+    inkRgb: readonly [number, number, number],
+): HTMLCanvasElement | null {
+    const c = doc.createElement('canvas');
+    c.width = c.height = srcSize;
+    const x = c.getContext?.('2d');
+    if (!x) return null;
+    x.drawImage(img, 0, 0);
+    const imgData = x.getImageData(0, 0, srcSize, srcSize);
+    const arr = imgData.data;
+    const [ir, ig, ib] = inkRgb;
+    for (let i = 0; i < arr.length; i += 4) {
+        arr[i + 3] = arr[i] ?? 0;
+        arr[i] = ir;
+        arr[i + 1] = ig;
+        arr[i + 2] = ib;
+    }
+    x.putImageData(imgData, 0, 0);
+    return c;
+}
+
+function strokeOrFillOutlineItem(g: CanvasRenderingContext2D, item: CompiledOutlinePath, fill = false): void {
+    if (item.path2d) {
+        if (fill) g.fill(item.path2d);
+        else g.stroke(item.path2d);
+        return;
+    }
+    g.beginPath();
+    item.pts.forEach((pt, idx) => {
+        if (idx === 0) g.moveTo(pt[0], pt[1]);
+        else g.lineTo(pt[0], pt[1]);
+    });
+    g.closePath();
+    if (fill) g.fill();
+    else g.stroke();
+}
+
+function mountMedusaOutlineStage(container: HTMLElement, opts: OutlineStageOptions): MedusaOverlayHandle {
+    const doc = container.ownerDocument;
+    const win = doc.defaultView;
+    const reduced = win?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
+    const calm = reduced ? 0.3 : 1;
+    const ink = resolveOutlineInk(container);
+    const compact = opts.sizeExpr.startsWith('4') || opts.sizeExpr.startsWith('5') || opts.sizeExpr.startsWith('6');
+
+    const stage = doc.createElement('div');
+    stage.className = 'vela-medusa-outline-stage';
+    Object.assign(stage.style, {
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: compact ? '6px' : '12px',
+        background: 'transparent',
+        border: 'none',
+        boxShadow: 'none',
+        pointerEvents: 'none',
+        flexShrink: '0',
+    });
+
+    const cv = doc.createElement('canvas');
+    cv.className = 'vela-medusa-outline-canvas';
+    cv.setAttribute('role', 'img');
+    cv.setAttribute('aria-label', tWith(opts.i18n, TEXT.outlineAlt));
+    Object.assign(cv.style, {
+        width: opts.sizeExpr,
+        aspectRatio: '1060 / 1150',
+        display: 'block',
+        background: 'transparent',
+        pointerEvents: 'none',
+        filter: 'drop-shadow(0 8px 22px rgba(0, 0, 0, 0.55))', // palette-exempt: borderless silhouette separation
+    });
+    stage.appendChild(cv);
+
+    let dotsEl: HTMLSpanElement | null = null;
+    let pctEl: HTMLSpanElement | null = null;
+    let titleTextEl: HTMLSpanElement | null = null;
+    if (opts.showLabel) {
+        const labelEl = doc.createElement('div');
+        labelEl.className = 'vela-medusa-outline-label';
+        labelEl.setAttribute('role', 'status');
+        Object.assign(labelEl.style, {
+            display: 'flex',
+            alignItems: 'baseline',
+            gap: '8px',
+            letterSpacing: '0.24em',
+            textTransform: 'uppercase',
+            fontSize: compact ? '10px' : '12px',
+            fontWeight: '600',
+            color: `rgb(${ink.inkRgb[0]}, ${ink.inkRgb[1]}, ${ink.inkRgb[2]})`,
+            pointerEvents: 'none',
+            userSelect: 'none',
+        });
+
+        const titleWrap = doc.createElement('span');
+        titleTextEl = doc.createElement('span');
+        titleTextEl.textContent = tWith(opts.i18n, TEXT.loading);
+        titleWrap.appendChild(titleTextEl);
+        dotsEl = doc.createElement('span');
+        dotsEl.className = 'vela-medusa-outline-dots';
+        Object.assign(dotsEl.style, {
+            display: 'inline-block',
+            width: '1.6em',
+            textAlign: 'left',
+            letterSpacing: '0.1em',
+        });
+        titleWrap.appendChild(dotsEl);
+
+        pctEl = doc.createElement('span');
+        pctEl.className = 'vela-medusa-outline-pct';
+        pctEl.textContent = '0%';
+        Object.assign(pctEl.style, {
+            color: ink.muted,
+            letterSpacing: '0.08em',
+            fontVariantNumeric: 'tabular-nums',
+            minWidth: '3.2em',
+            textAlign: 'right',
+        });
+
+        labelEl.append(titleWrap, pctEl);
+        stage.appendChild(labelEl);
+    }
+
+    container.appendChild(stage);
+
+    const g = cv.getContext?.('2d') ?? null;
+    const oc = doc.createElement('canvas');
+    const o = oc.getContext?.('2d') ?? null;
+    const paths = getOutlinePaths();
+    const { viewBox: V, srcSize: SRC, maskSpaceSize: U, mask } = MEDUSA_OUTLINE_DATA;
+
+    let logoCanvas: HTMLCanvasElement | null = null;
+    let destroyed = false;
+    let k = 1;
+
+    const syncCanvasSize = (): void => {
+        const dpr = Math.min(win?.devicePixelRatio || 1, 2);
+        const cssW = cv.clientWidth || 168;
+        const cssH = cv.clientHeight || Math.round((cssW * V.h) / V.w);
+        const w = Math.max(1, Math.round(cssW * dpr));
+        const h = Math.max(1, Math.round(cssH * dpr));
+        if (cv.width !== w || cv.height !== h) {
+            cv.width = oc.width = w;
+            cv.height = oc.height = h;
+        }
+        k = w / V.w;
+    };
+    syncCanvasSize();
+
+    if (g && o && typeof win?.Image === 'function') {
+        const img = new win.Image();
+        img.onload = () => {
+            if (destroyed) return;
+            logoCanvas = buildTintedLogoCanvas(doc, img, SRC, ink.inkRgb);
+        };
+        img.src = mask;
+        if (img.complete && img.naturalWidth > 0) {
+            logoCanvas = buildTintedLogoCanvas(doc, img, SRC, ink.inkRgb);
+        }
+    }
+
+    const startMs = Date.now();
+    const scale = opts.loop ? 1 : OUTLINE_FADE_END_S / Math.max(1.2, opts.durationMs / 1000);
+    let rafId: number | null = null;
+    let fallbackInterval: ReturnType<typeof setInterval> | null = null;
+    let doneTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const renderStep = (): void => {
+        if (destroyed) return;
+        const elapsedMs = Date.now() - startMs;
+        const t = elapsedMs / 1000;
+        const ph = opts.loop ? t % OUTLINE_LOOP_CYCLE_S : Math.min(OUTLINE_FADE_END_S, t * scale);
+        const n = paths.length;
+        // Finish all 23 outline contours completely before filling color, hold colored Medusa >= 1s, then fade.
+        const fillA = smoothstepRange(OUTLINE_FILL_START_S, OUTLINE_FILL_END_S, ph);
+        const out = ph > OUTLINE_FADE_START_S ? 1 - smoothstepRange(OUTLINE_FADE_START_S, OUTLINE_FADE_END_S, ph) : 1;
+        const hold = Math.max(0, ph - OUTLINE_FILL_END_S);
+
+        if (g) {
+            syncCanvasSize();
+            g.setTransform(1, 0, 0, 1, 0, 0);
+            g.clearRect(0, 0, cv.width, cv.height);
+
+            if (fillA > 0.005 && out > 0.005) {
+                if (logoCanvas && o) {
+                    o.setTransform(1, 0, 0, 1, 0, 0);
+                    o.clearRect(0, 0, oc.width, oc.height);
+                    o.setTransform(k, 0, 0, k, -V.x * k, -V.y * k);
+                    const s = U / SRC;
+                    const step = 3;
+                    const bounce = hold > 0 ? Math.max(0, Math.sin(hold * 14)) * Math.exp(-hold * 2.5) * 9 : 0;
+                    const amp = (5 + bounce) * calm * fillA;
+                    for (let y = 0; y < SRC; y += step) {
+                        const wave = Math.sin(y * 0.016 + t * 2.1) + 0.5 * Math.sin(y * 0.041 - t * 3.3);
+                        const dx = amp * wave * (0.4 + (0.6 * y) / SRC);
+                        o.drawImage(logoCanvas, 0, y, SRC, step + 0.6, dx, y * s, U, (step + 0.6) * s);
+                    }
+                    g.globalAlpha = out * fillA;
+                    g.drawImage(oc, 0, 0);
+                } else {
+                    g.globalAlpha = out * fillA;
+                    g.setTransform(k, 0, 0, k, -V.x * k, -V.y * k);
+                    g.fillStyle = `rgb(${ink.inkRgb[0]}, ${ink.inkRgb[1]}, ${ink.inkRgb[2]})`;
+                    for (let i = 0; i < n; i += 1) strokeOrFillOutlineItem(g, paths[i]!, true);
+                }
+            }
+
+            const strokeAlpha = out * (1 - fillA);
+            if (strokeAlpha > 0.005) {
+                g.globalAlpha = strokeAlpha;
+                g.setTransform(k, 0, 0, k, -V.x * k, -V.y * k);
+                g.strokeStyle = ink.lineStroke;
+                g.lineWidth = 3.6;
+                g.lineJoin = 'round';
+                g.lineCap = 'round';
+                for (let i = 0; i < n; i += 1) {
+                    const item = paths[i]!;
+                    const start = (i / n) * OUTLINE_DRAW_END_S * 0.58;
+                    const end = start + OUTLINE_DRAW_END_S * 0.42;
+                    const q = smoothstepRange(start, end, ph);
+                    if (q <= 0) continue;
+                    if (q >= 0.998) g.setLineDash?.([]);
+                    else g.setLineDash?.([item.length * q, item.length * 2]);
+                    strokeOrFillOutlineItem(g, item, false);
+                }
+                g.setLineDash?.([]);
+            }
+            g.globalAlpha = 1;
+        }
+
+        if (pctEl) pctEl.textContent = `${Math.round(smoothstepRange(0, 1, Math.min(1, ph / OUTLINE_FILL_END_S)) * 100)}%`;
+        if (dotsEl) dotsEl.textContent = '.'.repeat(Math.floor(t * 2.5) % 4);
+    };
+
+    const scheduleFrame = (): void => {
+        if (destroyed) return;
+        renderStep();
+        if (typeof win?.requestAnimationFrame === 'function') {
+            rafId = win.requestAnimationFrame(scheduleFrame);
+        }
+    };
+
+    if (typeof win?.requestAnimationFrame === 'function') {
+        scheduleFrame();
+    } else {
+        renderStep();
+        fallbackInterval = setInterval(renderStep, 40);
+    }
+
+    const cleanup = (): void => {
+        if (destroyed) return;
+        destroyed = true;
+        if (rafId !== null && typeof win?.cancelAnimationFrame === 'function') {
+            win.cancelAnimationFrame(rafId);
+            rafId = null;
+        }
+        if (fallbackInterval !== null) {
+            clearInterval(fallbackInterval);
+            fallbackInterval = null;
+        }
+        if (doneTimer !== null) {
+            clearTimeout(doneTimer);
+            doneTimer = null;
+        }
+        stage.remove();
+    };
+
+    if (!opts.loop) {
+        const totalMs = reduced ? REDUCED_DURATION_MS : Math.max(1200, opts.durationMs);
+        doneTimer = setTimeout(() => {
+            cleanup();
+            opts.onDone?.();
+        }, totalMs);
+    }
+
+    return {
+        destroy: cleanup,
+        relocalize(nextI18n?: Translator | null): void {
+            if (destroyed) return;
+            cv.setAttribute('aria-label', tWith(nextI18n, TEXT.outlineAlt));
+            if (titleTextEl) titleTextEl.textContent = tWith(nextI18n, TEXT.loading);
+        },
+    };
+}
+
+export type MedusaLoadingCleanup = (() => void) & {
+    relocalize?: (i18n?: Translator | null) => void;
+};
+
+function mountMedusaOutlineLoopContent(
+    container: HTMLElement,
+    sizeExpr = LOADING_BADGE_SIZE,
+    showLabel = true,
+    i18n?: Translator | null,
+): MedusaLoadingCleanup {
+    const handle = mountMedusaOutlineStage(container, {
+        sizeExpr,
+        durationMs: OUTLINE_DURATION_MS,
+        loop: true,
+        showLabel,
+        i18n,
+    });
+    const cleanup: MedusaLoadingCleanup = () => handle.destroy();
+    cleanup.relocalize = (nextI18n?: Translator | null) => handle.relocalize?.(nextI18n);
+    return cleanup;
+}
+
 /**
- * Populate a `.vela-loading` or replay loading container with either the Medusa cube-dissolve
- * mosaic or the looping step-by-step Medusa drawing reveal, strictly alternating per call/channel.
+ * Play the top-to-bottom 23-contour Medusa outline drawing + color fill + 1s hold + fade overlay
+ * cleanly over `host`, then remove itself without blocking pointer input.
+ */
+export function startMedusaOutlineOverlay(
+    host: HTMLElement,
+    opts: { durationMs?: number; size?: string; showLabel?: boolean; i18n?: Translator | null; onDone?: () => void } = {},
+): MedusaOverlayHandle {
+    const doc = host.ownerDocument;
+    const root = doc.createElement('div');
+    root.className = 'vela-medusa-outline';
+    root.setAttribute('aria-hidden', 'true');
+    Object.assign(root.style, {
+        position: 'absolute',
+        inset: '0',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        pointerEvents: 'none',
+        zIndex: '21',
+    });
+
+    host.appendChild(root);
+    const stageHandle = mountMedusaOutlineStage(root, {
+        sizeExpr: opts.size ?? LOADING_BADGE_SIZE,
+        durationMs: opts.durationMs ?? OUTLINE_DURATION_MS,
+        loop: false,
+        showLabel: opts.showLabel ?? true,
+        i18n: opts.i18n,
+        onDone: () => {
+            root.remove();
+            opts.onDone?.();
+        },
+    });
+
+    return {
+        destroy(): void {
+            stageHandle.destroy();
+            root.remove();
+        },
+        relocalize(nextI18n?: Translator | null): void {
+            stageHandle.relocalize?.(nextI18n);
+        },
+    };
+}
+
+/**
+ * Populate a `.vela-loading`, replay loader, or panel loading container with one of the three
+ * alternating Medusa animations (`'cube'`, `'draw'`, or `'outline'`).
  */
 export function mountMedusaLoadingContent(
     container: HTMLElement,
-    opts?: { channel?: object | string; kind?: MedusaAnimationKind; coalesceWindowMs?: number },
-): () => void {
+    opts?: {
+        channel?: object | string;
+        kind?: MedusaAnimationKind;
+        coalesceWindowMs?: number;
+        size?: string;
+        showLabel?: boolean;
+        i18n?: Translator | null;
+    },
+): MedusaLoadingCleanup {
     const kind =
         opts?.kind ??
         nextMedusaAnimationKind(opts?.channel ?? container, { coalesceWindowMs: opts?.coalesceWindowMs });
-    return kind === 'draw'
-        ? mountMedusaDrawLoopContent(container)
-        : mountMedusaCubeLoopContent(container);
+    const sizeExpr = opts?.size ?? LOADING_BADGE_SIZE;
+    if (kind === 'draw') return mountMedusaDrawLoopContent(container, sizeExpr);
+    if (kind === 'outline') return mountMedusaOutlineLoopContent(container, sizeExpr, opts?.showLabel ?? true, opts?.i18n);
+    return mountMedusaCubeLoopContent(container, sizeExpr);
 }
 
 /**
@@ -573,12 +1080,12 @@ export function startMedusaLoadingPopup(
 }
 
 /**
- * Play one Medusa overlay animation per call, strictly alternating one by one between
- * cube-dissolve (`'cube'`) and progressive stroke-drawing (`'draw'`) on the given channel.
+ * Play one Medusa overlay animation per call, strictly alternating one by one across
+ * cube-dissolve (`'cube'`), progressive stroke-drawing (`'draw'`), and contour outline (`'outline'`).
  */
 export function startMedusaAlternatingOverlay(
     host: HTMLElement,
-    opts?: { durationMs?: number; onDone?: () => void; channel?: object | string },
+    opts?: { durationMs?: number; onDone?: () => void; channel?: object | string; i18n?: Translator | null },
 ): MedusaOverlayHandle & { kind: MedusaAnimationKind } {
     const kind = nextMedusaAnimationKind(opts?.channel ?? host);
     const handle =
@@ -587,11 +1094,20 @@ export function startMedusaAlternatingOverlay(
                   ...(opts?.durationMs !== undefined ? { durationMs: opts.durationMs } : {}),
                   ...(opts?.onDone ? { onDone: opts.onDone } : {}),
               })
-            : startMedusaLoadingPopup(host, opts?.durationMs, opts?.onDone);
+            : kind === 'outline'
+              ? startMedusaOutlineOverlay(host, {
+                    ...(opts?.durationMs !== undefined ? { durationMs: opts.durationMs } : {}),
+                    ...(opts?.onDone ? { onDone: opts.onDone } : {}),
+                    i18n: opts?.i18n,
+                })
+              : startMedusaLoadingPopup(host, opts?.durationMs, opts?.onDone);
     return {
         kind,
         destroy(): void {
             handle.destroy();
+        },
+        relocalize(nextI18n?: Translator | null): void {
+            handle.relocalize?.(nextI18n);
         },
     };
 }

@@ -49,6 +49,8 @@
     "chart.marks.failed": "Couldn’t load this entry.",
     "chart.marks.loading": "Loading…",
     "chart.marks.marks": "Marks",
+    "chart.medusa.loading": "Loading",
+    "chart.medusa.outlineAlt": "Medusa logo being drawn line by line while loading",
     "chart.pane.mainChart": "Main chart",
     "chart.pane.numbered": "Panel {n}",
     "chart.paneControls.collapse": "Collapse panel",

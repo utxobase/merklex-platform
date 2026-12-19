@@ -8,6 +8,7 @@ import { t } from '@luxalgo/vela-ui/t';
 import { msg } from '../core/i18n/message';
 import { textOf } from '../core/i18n/text';
 import type { MessageArgs, MessageLike, Translator } from '../core/i18n/types';
+import { mountMedusaLoadingContent } from '../renderers/native/chrome/MedusaStartupOverlay';
 import { injectChromeStyles } from '../ui/chromeStyles';
 import { registerSidePanel, type SidePanelDescriptor, type SidePanelHandle, type WidgetContext } from './contributions';
 import { extractPineTitle } from './pine-editor';
@@ -2236,6 +2237,7 @@ class GeminiPanelView {
     private historySessions: AiChatSession[] = [];
     private messages: GeminiMessage[] = [];
     private loading = false;
+    private loadingDispose: (() => void) | null = null;
     private errorText = '';
     private abortCtrl: AbortController | null = null;
     private draftTextColor: string;
@@ -2655,6 +2657,8 @@ class GeminiPanelView {
     }
 
     destroy(): void {
+        this.loadingDispose?.();
+        this.loadingDispose = null;
         this.stopGeneration();
         this.root.remove();
     }
@@ -3034,6 +3038,8 @@ class GeminiPanelView {
     }
 
     private renderThread(): void {
+        this.loadingDispose?.();
+        this.loadingDispose = null;
         const doc = this.doc;
         this.threadEl.replaceChildren();
 
@@ -3148,7 +3154,20 @@ class GeminiPanelView {
         if (this.loading) {
             const status = doc.createElement('div');
             status.className = 'vela-gm-status';
-            status.textContent = this.t(TEXT.thinking);
+            status.style.display = 'flex';
+            status.style.alignItems = 'center';
+            status.style.gap = '10px';
+            const loader = doc.createElement('div');
+            loader.className = 'vela-gm-loading-logo';
+            this.loadingDispose = mountMedusaLoadingContent(loader, {
+                channel: 'gemini-loading',
+                size: '42px',
+                showLabel: false,
+                i18n: this.ctx.i18n,
+            });
+            const label = doc.createElement('span');
+            label.textContent = this.t(TEXT.thinking);
+            status.append(loader, label);
             this.threadEl.appendChild(status);
         }
 

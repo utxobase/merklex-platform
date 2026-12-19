@@ -101,7 +101,7 @@ import { rendererLayers, foldBaseModulation, type RendererLayerArgs, type Render
 import { stackLayers } from './core/layerStacking';
 import { layerAbove, layerBelow, loweredZ, priceStack, raisedZ, untie, type StackEntry } from './core/overlayStack';
 import { applyAttributionMarkTheme, attributionMarkColor, createAttributionMark, createCustomMark } from './chrome/AttributionMark';
-import { mountMedusaLoadingContent, startMedusaAlternatingOverlay, startMedusaStartupOverlay, type MedusaOverlayHandle } from './chrome/MedusaStartupOverlay';
+import { mountMedusaLoadingContent, startMedusaAlternatingOverlay, startMedusaStartupOverlay, type MedusaLoadingCleanup, type MedusaOverlayHandle } from './chrome/MedusaStartupOverlay';
 import { rasterizeOverlay } from '../shared/dom-raster';
 import type { HostSettingsSection } from './chrome/SettingsDialog';
 import { settingsIdCatalog } from './chrome/settings-visibility';
@@ -335,7 +335,7 @@ export class NativeRenderer implements IChartRenderer {
      *  flight with nothing painted (first load, market switch). Rebuilt per show, so it
      *  picks up the current theme without a setTheme hook. */
     private loadingEl: HTMLElement | null = null;
-    private loadingDispose: (() => void) | null = null;
+    private loadingDispose: MedusaLoadingCleanup | null = null;
     private medusaStartup: MedusaOverlayHandle | null = null;
     private medusaEasterEgg: MedusaOverlayHandle | null = null;
     private modelAlpha = 1; // indicator-model opacity: 0 during the candle reveal, fades to 1 after
@@ -843,7 +843,7 @@ export class NativeRenderer implements IChartRenderer {
             justifyContent: 'center',
             pointerEvents: 'none',
         });
-        this.loadingDispose = mountMedusaLoadingContent(el, { channel: 'chart-frame', coalesceWindowMs: 250 });
+        this.loadingDispose = mountMedusaLoadingContent(el, { channel: 'chart-frame', coalesceWindowMs: 250, i18n: this.i18n });
         this.wrapper.appendChild(el); // appended last ⇒ above the canvases, still under dialogs
         this.loadingEl = el;
     }
@@ -1748,7 +1748,7 @@ export class NativeRenderer implements IChartRenderer {
         this.wrapper.appendChild(this.attributionEl);
         container.appendChild(this.wrapper);
         this.medusaStartup?.destroy();
-        this.medusaStartup = this.loadingEl ? null : startMedusaStartupOverlay(this.wrapper, { channel: 'chart-frame', coalesceWindowMs: 250 });
+        this.medusaStartup = this.loadingEl ? null : startMedusaStartupOverlay(this.wrapper, { channel: 'chart-frame', coalesceWindowMs: 250, i18n: this.i18n });
         this.applyRootAttributes();
         this.applyBackground();
 
@@ -2194,6 +2194,9 @@ export class NativeRenderer implements IChartRenderer {
         this.relabel();
         this.userDrawings?.relocalize();
         this.settingsDialog?.relocalize();
+        this.loadingDispose?.relocalize?.(i18n);
+        this.medusaStartup?.relocalize?.(i18n);
+        this.medusaEasterEgg?.relocalize?.(i18n);
         if (this.scheduler) this.scheduler.invalidate(InvalidateLevel.Full);
     }
 
@@ -5143,6 +5146,7 @@ export class NativeRenderer implements IChartRenderer {
         this.medusaEasterEgg?.destroy();
         this.medusaEasterEgg = startMedusaAlternatingOverlay(this.wrapper, {
             channel: 'medusa-corner',
+            i18n: this.i18n,
         });
     }
 

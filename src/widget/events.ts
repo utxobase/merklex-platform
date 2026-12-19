@@ -8,6 +8,7 @@ import { msg } from '../core/i18n/message';
 import { textOf } from '../core/i18n/text';
 import type { MessageArgs, MessageLike, Translator } from '../core/i18n/types';
 import { injectChromeStyles } from '../ui/chromeStyles';
+import { mountMedusaLoadingContent } from '../renderers/native/chrome/MedusaStartupOverlay';
 import { registerSidePanel, type SidePanelDescriptor, type SidePanelHandle, type WidgetContext } from './contributions';
 import { defaultGenerateGeminiContent, readStoredGeminiApiKey, readStoredGeminiModel } from './gemini';
 
@@ -838,6 +839,7 @@ class EventsPanelView {
     private lastAiUpdateAt = 0;
     private aiActive = false;
     private loading = false;
+    private loadingDispose: (() => void) | null = null;
     private readonly intervalMs: number;
 
     constructor(
@@ -1000,6 +1002,8 @@ class EventsPanelView {
     }
 
     destroy(): void {
+        this.loadingDispose?.();
+        this.loadingDispose = null;
         if (this.pollTimer !== null) {
             clearInterval(this.pollTimer);
             this.pollTimer = null;
@@ -1032,6 +1036,7 @@ class EventsPanelView {
         this.abort = ctrl;
         this.loading = true;
         this.syncFooterStatus();
+        if (this.events.length === 0) this.renderList();
         try {
             const loaded = await this.fetchEvents(ctrl.signal);
             if (ctrl.signal.aborted) return;
@@ -1123,8 +1128,26 @@ class EventsPanelView {
     }
 
     private renderList(): void {
+        this.loadingDispose?.();
+        this.loadingDispose = null;
         this.listEl.replaceChildren();
         const filtered = this.filteredEvents();
+        if (this.loading && this.events.length === 0) {
+            const box = this.doc.createElement('div');
+            box.className = 'vela-ev-empty';
+            box.style.display = 'flex';
+            box.style.flexDirection = 'column';
+            box.style.alignItems = 'center';
+            box.style.gap = '10px';
+            this.loadingDispose = mountMedusaLoadingContent(box, {
+                channel: 'events-loading',
+                size: '68px',
+                showLabel: true,
+                i18n: this.ctx.i18n,
+            });
+            this.listEl.appendChild(box);
+            return;
+        }
         if (filtered.length === 0) {
             const empty = this.doc.createElement('div');
             empty.className = 'vela-ev-empty';

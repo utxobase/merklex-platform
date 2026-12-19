@@ -8,6 +8,7 @@ import { msg } from '../core/i18n/message';
 import { textOf } from '../core/i18n/text';
 import type { MessageArgs, MessageLike, Translator } from '../core/i18n/types';
 import { injectChromeStyles } from '../ui/chromeStyles';
+import { mountMedusaLoadingContent } from '../renderers/native/chrome/MedusaStartupOverlay';
 import { registerSidePanel, type SidePanelDescriptor, type SidePanelHandle, type WidgetContext } from './contributions';
 
 function registerNewsIcons(): void {
@@ -736,6 +737,7 @@ class NewsPanelView {
     private abort: AbortController | null = null;
     private pollTimer: ReturnType<typeof setInterval> | null = null;
     private lastLoadedAt = 0;
+    private loadingDispose: (() => void) | null = null;
 
     constructor(
         private readonly ctx: WidgetContext,
@@ -867,6 +869,8 @@ class NewsPanelView {
     }
 
     destroy(): void {
+        this.loadingDispose?.();
+        this.loadingDispose = null;
         this.abort?.abort();
         this.abort = null;
         if (this.pollTimer !== null) {
@@ -1005,6 +1009,8 @@ class NewsPanelView {
     }
 
     private renderList(): void {
+        this.loadingDispose?.();
+        this.loadingDispose = null;
         this.listEl.replaceChildren();
         const visible = this.visibleItems();
         this.countEl.textContent = this.loading && this.items.length === 0
@@ -1014,7 +1020,21 @@ class NewsPanelView {
         if (this.loading && this.items.length === 0) {
             const box = this.doc.createElement('div');
             box.className = 'vela-news-state';
-            box.textContent = this.t(TEXT.loading);
+            box.style.display = 'flex';
+            box.style.flexDirection = 'column';
+            box.style.alignItems = 'center';
+            box.style.gap = '10px';
+            const animWrap = this.doc.createElement('div');
+            animWrap.className = 'vela-news-loading-logo';
+            this.loadingDispose = mountMedusaLoadingContent(animWrap, {
+                channel: 'news-loading',
+                size: '68px',
+                showLabel: true,
+                i18n: this.ctx.i18n,
+            });
+            const msgEl = this.doc.createElement('div');
+            msgEl.textContent = this.t(TEXT.loading);
+            box.append(animWrap, msgEl);
             this.listEl.appendChild(box);
             return;
         }

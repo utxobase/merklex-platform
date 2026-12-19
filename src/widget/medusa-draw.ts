@@ -20,7 +20,7 @@ export interface MedusaDrawOptions {
 
 interface MedusaDrawController {
     readonly active: boolean;
-    toggle(onStateChange: () => void): void;
+    toggle(onStateChange: () => void, i18n?: WidgetContext['i18n']): void;
     destroy(): void;
 }
 
@@ -52,7 +52,7 @@ function createMedusaDrawController(host: HTMLElement, durationMs?: number): Med
         get active(): boolean {
             return active;
         },
-        toggle(onStateChange: () => void): void {
+        toggle(onStateChange: () => void, i18n?: WidgetContext['i18n']): void {
             if (active) {
                 stop();
                 onStateChange();
@@ -62,6 +62,7 @@ function createMedusaDrawController(host: HTMLElement, durationMs?: number): Med
             active = true;
             overlay = startMedusaAlternatingOverlay(host, {
                 channel: 'medusa-toolbar',
+                ...(i18n ? { i18n } : {}),
                 ...(durationMs !== undefined ? { durationMs } : {}),
                 onDone: () => {
                     overlay = null;
@@ -113,7 +114,7 @@ export function registerMedusaDraw(opts: MedusaDrawOptions = {}): () => void {
         order: opts.order ?? 102,
         active: (ctx: WidgetContext) => ensureController(ctx.host).active,
         run: (ctx: WidgetContext) => {
-            ensureController(ctx.host).toggle(() => ctx.sidebar.refresh());
+            ensureController(ctx.host).toggle(() => ctx.sidebar.refresh(), ctx.i18n);
         },
     });
 

@@ -53,6 +53,8 @@ export interface VelaCoreMessageCatalog {
     'chart.marks.failed': string;
     'chart.marks.loading': string;
     'chart.marks.marks': string;
+    'chart.medusa.loading': string;
+    'chart.medusa.outlineAlt': string;
     'chart.pane.mainChart': string;
     'chart.pane.numbered': string;
     'chart.paneControls.collapse': string;

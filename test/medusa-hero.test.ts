@@ -6,6 +6,13 @@ import {
     createGalaxyLottieData,
     evaluateLottieProp,
 } from '../src/widget/medusa-lottie';
+import { MEDUSA_STRIKE_DATA } from '../src/widget/medusa-strike-data';
+import {
+    buildBaseFaceRgba,
+    buildBaseShadowRgba,
+    buildHeadTongueRgba,
+    computeSnakeTongueWeight,
+} from '../src/widget/medusa-textures';
 
 type RawGlob = (pattern: string | readonly string[], options: { query: string; import: string; eager: true }) => Record<string, string>;
 
@@ -307,6 +314,114 @@ describe('medusa landing hero', () => {
         expect(titleEl.textContent).toBe('Single chart');
         expect(titleEl.dataset.glitch).toBe('Single chart');
         vi.useRealTimers();
+    });
+
+    it('marks crimson tongue pixels on all 6 snake heads and carves sculpted face shadow relief on base mask', () => {
+        for (const snake of MEDUSA_STRIKE_DATA.snakes) {
+            const J = snake.path[snake.path.length - 1]!;
+            const faceRad = (snake.face * Math.PI) / 180;
+            const spec = {
+                name: snake.name,
+                faceRad,
+                jx: J[0],
+                jy: J[1],
+                x: snake.head.x,
+                y: snake.head.y,
+                w: snake.head.w,
+                h: snake.head.h,
+            };
+
+            const w = 100;
+            const h = 100;
+            const src = new Uint8Array(w * h * 4);
+            src.fill(255);
+            if (snake.name === 'mid') {
+                // Simulate mid's chroma-encoded forked tongue in the lower-right mouth gap
+                for (let py = 65; py < 85; py += 1) {
+                    for (let px = 65; px < 90; px += 1) {
+                        const i = (py * w + px) * 4;
+                        src[i] = 255;
+                        src[i + 1] = 24;
+                        src[i + 2] = 34;
+                        src[i + 3] = 255;
+                    }
+                }
+            }
+            const rgba = buildHeadTongueRgba(src, w, h, spec);
+
+            let redCount = 0;
+            let headWhiteCount = 0;
+            for (let i = 0; i < w * h; i += 1) {
+                const g = rgba[i * 4 + 1]!;
+                if (g >= 200) redCount += 1;
+                if (g === 0 && rgba[i * 4]! === 255) headWhiteCount += 1;
+            }
+            expect(redCount).toBeGreaterThan(20);
+            expect(headWhiteCount).toBeGreaterThan(200);
+
+            if (snake.name === 'mid') {
+                expect(snake.head.w).toBeGreaterThan(60);
+                expect(snake.head.h).toBeGreaterThan(42);
+                expect(computeSnakeTongueWeight(75, 75, w, h, spec, 255, 24)).toBe(1);
+                expect(computeSnakeTongueWeight(75, 50, w, h, spec, 255, 255)).toBe(0);
+            } else {
+                // Tip far along `faceRad` is masked crimson; neck attachment is head-colored
+                const tipX = J[0] + Math.cos(faceRad) * 56;
+                const tipY = J[1] + Math.sin(faceRad) * 56;
+                const px = Math.min(w - 1, Math.max(0, Math.floor(((tipX - snake.head.x) / snake.head.w) * w)));
+                const py = Math.min(h - 1, Math.max(0, Math.floor(((tipY - snake.head.y) / snake.head.h) * h)));
+                expect(computeSnakeTongueWeight(px, py, w, h, spec)).toBe(1);
+            }
+        }
+
+        // Verify base & mid embedded PNG headers encode RGBA colorType=6 at expected sizes
+        const readPngHeader = (dataUri: string): { width: number; height: number; colorType: number } => {
+            const b64 = dataUri.replace(/^data:image\/png;base64,/, '');
+            const raw = atob(b64.slice(0, 48));
+            const bin = new Uint8Array(raw.length);
+            for (let i = 0; i < raw.length; i += 1) bin[i] = raw.charCodeAt(i);
+            const view = new DataView(bin.buffer);
+            return {
+                width: view.getUint32(16),
+                height: view.getUint32(20),
+                colorType: bin[25]!,
+            };
+        };
+        expect(readPngHeader(MEDUSA_STRIKE_DATA.base.src)).toEqual({ width: 881, height: 1178, colorType: 6 });
+        expect(readPngHeader(MEDUSA_STRIKE_DATA.snakes[2]!.head.src)).toEqual({ width: 194, height: 136, colorType: 6 });
+
+        // Base portrait face relief pass-through & fallback relief shadow tests
+        const bw = 220;
+        const bh = 280;
+        const baseSrc = new Uint8Array(bw * bh * 4);
+        for (let y = 20; y < 250; y += 1) {
+            for (let x = 20; x < 205; x += 1) {
+                const i = (y * bw + x) * 4;
+                baseSrc[i] = 255;
+                baseSrc[i + 1] = 255;
+                baseSrc[i + 2] = 255;
+                baseSrc[i + 3] = 255;
+            }
+        }
+        const passFace = buildBaseFaceRgba(baseSrc, bw, bh);
+        expect(passFace[(50 * bw + 60) * 4]!).toBe(255);
+        expect(passFace[(50 * bw + 60) * 4 + 3]!).toBe(255);
+        expect(passFace[(5 * bw + 5) * 4 + 3]!).toBe(0);
+
+        const outBase = buildBaseShadowRgba(baseSrc, bw, bh);
+        const hairLum = outBase[(50 * bw + 60) * 4]!;
+        const rimLum = outBase[(170 * bw + 204) * 4]!;
+        const midBevelLum = outBase[(170 * bw + 202) * 4]!;
+        const cheekHollowLum = outBase[(170 * bw + 165) * 4]!;
+        const outerShadowIdx = (170 * bw + 205) * 4;
+
+        expect(hairLum).toBeGreaterThan(200);
+        expect(rimLum).toBeGreaterThan(200);
+        expect(midBevelLum).toBeGreaterThan(cheekHollowLum);
+        expect(midBevelLum).toBeLessThan(rimLum);
+        expect(cheekHollowLum).toBeLessThan(60);
+        expect(outBase[outerShadowIdx]!).toBe(0);
+        expect(outBase[outerShadowIdx + 3]!).toBeGreaterThan(10);
     });
 
     it('removes #gl, #fx, quote marquee, and Lottie particle canvases cleanly on destroy()', () => {

@@ -49,6 +49,7 @@ import {
     type ValuationModelResult,
     type WallStreetAnalysisResult,
 } from '../data/providers/stocks';
+import { mountMedusaLoadingContent } from '../renderers/native/chrome/MedusaStartupOverlay';
 import { injectChromeStyles } from '../ui/chromeStyles';
 import { attachDockMagnify, type DockMagnifyHandle } from '../ui/dockMagnify';
 
@@ -1142,6 +1143,7 @@ export class MarketResearchDialog {
     private includeFlowsOverlay = false;
     private isFullscreen = false;
     private loadToken = 0;
+    private loadingDispose: (() => void) | null = null;
 
     constructor(private readonly opts: MarketResearchDialogOptions) {
         this.doc = opts.host.ownerDocument;
@@ -1452,6 +1454,8 @@ export class MarketResearchDialog {
     }
 
     destroy(): void {
+        this.loadingDispose?.();
+        this.loadingDispose = null;
         if (this.autoTimer) {
             clearInterval(this.autoTimer);
             this.autoTimer = null;
@@ -2205,11 +2209,27 @@ export class MarketResearchDialog {
     }
 
     private renderBody(loading = false): void {
+        this.loadingDispose?.();
+        this.loadingDispose = null;
         this.bodyEl.replaceChildren();
         if (loading) {
             const st = this.doc.createElement('div');
             st.className = 'vela-mr-status';
-            st.textContent = `${this.t(TEXT.loading)} (${this.currentTicker})`;
+            st.style.display = 'flex';
+            st.style.flexDirection = 'column';
+            st.style.alignItems = 'center';
+            st.style.gap = '8px';
+            const logoBox = this.doc.createElement('div');
+            logoBox.className = 'vela-mr-loading-logo';
+            this.loadingDispose = mountMedusaLoadingContent(logoBox, {
+                channel: 'research-loading',
+                size: '64px',
+                showLabel: true,
+                i18n: this.i18n,
+            });
+            const msgEl = this.doc.createElement('div');
+            msgEl.textContent = `${this.t(TEXT.loading)} (${this.currentTicker})`;
+            st.append(logoBox, msgEl);
             this.bodyEl.appendChild(st);
         }
         switch (this.section) {

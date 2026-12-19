@@ -111,10 +111,25 @@ describe('Medusa alternating right-toolbar easter egg', () => {
         expect(root.querySelector('.vela-medusa-draw')).toBeNull();
         expect(getBtn()!.dataset.active).toBe('');
 
-        // Click 3 -> back to cube dissolve cleanly; clicking while active dismisses early
+        // Click 3 -> contour outline + wave fill overlay (never mixed with cube or draw)
+        getBtn()!.click();
+        expect(getBtn()!.dataset.active).toBe('1');
+        const outlineOverlay = root.querySelector<HTMLElement>('.vela-medusa-outline')!;
+        expect(outlineOverlay).not.toBeNull();
+        expect(root.querySelector('.vela-medusa-easter-egg')).toBeNull();
+        expect(root.querySelector('.vela-medusa-draw')).toBeNull();
+        expect(outlineOverlay.querySelector('.vela-medusa-outline-canvas')).not.toBeNull();
+        expect(outlineOverlay.querySelector('.vela-medusa-outline-pct')).not.toBeNull();
+
+        vi.advanceTimersByTime(4350);
+        expect(root.querySelector('.vela-medusa-outline')).toBeNull();
+        expect(getBtn()!.dataset.active).toBe('');
+
+        // Click 4 -> back to cube dissolve cleanly; clicking while active dismisses early
         getBtn()!.click();
         expect(root.querySelector('.vela-medusa-easter-egg')).not.toBeNull();
         expect(root.querySelector('.vela-medusa-draw')).toBeNull();
+        expect(root.querySelector('.vela-medusa-outline')).toBeNull();
         getBtn()!.click();
         expect(root.querySelector('.vela-medusa-easter-egg')).toBeNull();
         expect(getBtn()!.dataset.active).toBe('');

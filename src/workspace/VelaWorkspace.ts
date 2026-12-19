@@ -2698,6 +2698,7 @@ export class VelaWorkspace {
         this.medusaEasterEgg?.destroy();
         this.medusaEasterEgg = startMedusaAlternatingOverlay(this.gridEl, {
             channel: 'medusa-corner',
+            i18n: this.localeState,
         });
     }
 
